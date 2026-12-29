@@ -1,0 +1,49 @@
+# Rust / Cargo / Tauri build artifacts
+/target/
+**/target/
+*.pdb
+**/*.rs.bk
+/gen/
+
+# Node / JS dependencies
+node_modules/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Temp, backup, logs, and secrets
+*.tmp
+*.~tmp
+*.bak
+*.orig
+*.swp
+*~
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# Local archives and legacy standalone prototype (kept on disk, excluded from repo)
+*.rar
+*.zip
+*.7z
+track_drawer.html
+
+# Local root-level debug screenshots/captures (published assets live under docs/, ui/, icons/)
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/*.webp
+/*.mp4
+/*.webm
+/screenshots/
+/scratch/
+/tmp/
+/temp/
