@@ -92,7 +92,7 @@ export function generateBlueprintMd(doc, { bounds = [-250, -250, 250, 250], road
     ['Arena Floors & Structures', ['arena', 'grandstand', 'gate', 'bldg', 'bunker', 'wall', 'garage', 'helipad', 'crane', 'container', 'lighttower', 'fueltank', 'blockout']],
     ['Terrain, Water, Underground & Rail', ['mount', 'rock', 'pine', 'waterfall', 'cave', 'mineshaft', 'train', 'ghump', 'gdip']],
     ['VFX & Weather Zones', ['vfx_rain', 'vfx_snow', 'vfx_lightning', 'vfx_storm', 'vfx_tornado']],
-    ['Combat Spawns, Pickups & Tactical Volumes', ['spawn', 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad', 'kick', 'start', 'finish', 'safezone', 'deathzone', 'scale_ref', 'flow_arrow']],
+    ['Combat Spawns, Pickups & Tactical Volumes', ['spawn', 'sprace', 'sparena', 'spworld', 'spchal', 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad', 'kick', 'start', 'finish', 'safezone', 'deathzone', 'scale_ref', 'flow_arrow']],
     ['Traps & Hazards', ['rtrap', 'mine', 'flame', 'crusher', 'hazard', 'saw', 'laser', 'thorns', 'cata']],
     ['Easter Eggs, Secret Walls & Triggers', ['easter', 'secretwall', 'switch', 'note']],
   ];

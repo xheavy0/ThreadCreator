@@ -2,6 +2,8 @@
 // so one malformed road, feature or object can never leave the viewport unable to draw.
 // Pure module without DOM access, so it can be tested directly in Node.
 
+import { fromRaceEdit } from './raceedit.js';
+
 const ITEM_NUMBERS = ['size', 'w', 'd', 'h', 'zOff', 'rot', 'wallH', 'cars', 'speed', 'pitch', 'dist', 'side', 's'];
 const ITEM_TEXT = ['aiPrompt', 'refImage', 'tag', 'targetTag', 'title', 'hint', 'reward', 'text'];
 const ITEM_FLAGS = ['destructible', 'hidden'];
@@ -112,6 +114,7 @@ export function cleanSize(size) {
  */
 export function normalizeDoc(raw, { kinds, feats, items, strict = false }) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Map must be a JSON object');
+  raw = fromRaceEdit(raw);
   const issues = [];
   const doc = { ...raw };
   const used = new Set();
@@ -177,7 +180,8 @@ export function normalizeDoc(raw, { kinds, feats, items, strict = false }) {
     while (p && p !== o && n++ < byId.size) p = byId.get(p.par);
     if (p || !byId.has(o.par)) delete o.par;
   }
-  for (const o of byId.values()) if (o.hide !== undefined && o.hide !== true) delete o.hide;
+  for (const o of byId.values()) for (const k of ['hide', 'lock', 'gnd', 'air']) if (o[k] !== undefined && o[k] !== true) delete o[k];
+  if (doc.dpar !== undefined && !byId.has(doc.dpar)) delete doc.dpar;
   for (const i of doc.items) if (i.flat !== undefined && (i.t !== 'cam_pin' || i.flat !== true)) delete i.flat;
   if (groups.size) doc.groups = [...groups.values()]; else delete doc.groups;
 

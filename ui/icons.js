@@ -397,6 +397,26 @@ export const TOOL_ICONS = {
      <path d="M12 6.8L16.5 15.2L12 13L7.5 15.2L12 6.8Z" fill="#d4ff3a"/>`,
     'rgba(212,255,58,0.13)'
   ),
+  sprace: wrap(
+    `<circle cx="12" cy="12" r="8" fill="#2fae62" fill-opacity=".14" stroke="#2fae62" stroke-width="1.7"/>
+     <path d="M12 6.8L16.5 15.2L12 13L7.5 15.2L12 6.8Z" fill="#2fae62"/>`,
+    'rgba(47,174,98,0.13)'
+  ),
+  sparena: wrap(
+    `<circle cx="12" cy="12" r="8" fill="#e0402f" fill-opacity=".14" stroke="#e0402f" stroke-width="1.7"/>
+     <path d="M12 6.8L16.5 15.2L12 13L7.5 15.2L12 6.8Z" fill="#e0402f"/>`,
+    'rgba(224,64,47,0.13)'
+  ),
+  spworld: wrap(
+    `<circle cx="12" cy="12" r="8" fill="#2f8fe0" fill-opacity=".14" stroke="#2f8fe0" stroke-width="1.7"/>
+     <path d="M12 6.8L16.5 15.2L12 13L7.5 15.2L12 6.8Z" fill="#2f8fe0"/>`,
+    'rgba(47,143,224,0.13)'
+  ),
+  spchal: wrap(
+    `<circle cx="12" cy="12" r="8" fill="#e0a21c" fill-opacity=".14" stroke="#e0a21c" stroke-width="1.7"/>
+     <path d="M12 6.8L16.5 15.2L12 13L7.5 15.2L12 6.8Z" fill="#e0a21c"/>`,
+    'rgba(224,162,28,0.13)'
+  ),
   boss: wrap(
     `<circle cx="12" cy="12" r="8.2" fill="#ff4d6d" fill-opacity=".18" stroke="#ff4d6d" stroke-width="1.65"/>
      <path d="M8.5 14.5C8.5 10.5 10 8.5 12 8.5C14 8.5 15.5 10.5 15.5 14.5H8.5Z" fill="#ff4d6d"/>

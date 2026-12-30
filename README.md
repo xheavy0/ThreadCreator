@@ -197,6 +197,8 @@ You can connect **Claude Code**, **Codex**, and **Antigravity** directly from th
 | `track_add_road` | Create roads, ramps, bridges, tunnels, winding rivers, or railway splines |
 | `track_add_objects` | Place arenas, landmarks, terrain, VFX volumes, spawns, weapons, pickups, traps, zones, or cameras |
 | `track_update_objects` | Move, rotate, resize, or update metadata on existing objects by ID |
+| `track_edit_road` | Merge, cut, cut lengthwise, straighten, round, or move the points of existing roads |
+| `track_arrange_objects` | Duplicate, move, group, parent, lock, or hide roads and objects by ID |
 | `track_remove_objects` | Delete roads or objects by ID |
 | `track_scatter_traps` | Procedurally scatter combat hazards along roads or across arena floors |
 | `track_set_view` | Control 2D/3D mode, lighting mood, biome, weather, map size, gizmo mode, selection, and camera angle |
@@ -234,6 +236,11 @@ All shortcuts are bound to **physical key codes** (working identically on Englis
 | `Ctrl+G` / `Ctrl+Shift+G` | Group into Parent container / Ungroup |
 | `Ctrl+P` / `Ctrl+Shift+P` | Parent selected objects / Unparent |
 | `Ctrl+H` / `Ctrl+Shift+H` | Hide selected / Show all hidden objects |
+| `Ctrl+L` / `Ctrl+Shift+L` | Lock selected / Unlock all |
+| `Ctrl+Alt+Left drag` | Drag a copy of an object |
+| `F2` | Rename the selected object |
+| `Ctrl+Shift+V` / `Alt+Shift+N` | Paste as child / Empty child |
+| `Shift+C` / `Shift+Click` | While editing points: cut lengthwise / straighten up to a second point |
 
 ### Editing, Tools & Files
 

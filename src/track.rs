@@ -46,6 +46,10 @@ pub const VALID_ITEMS: &[&str] = &[
     "vfx_tornado",
     // Twisted Metal vehicular combat spawns, pickups & traversal
     "spawn",
+    "sprace",
+    "sparena",
+    "spworld",
+    "spchal",
     "boss",
     "weapon",
     "heal",
@@ -82,6 +86,12 @@ pub const VALID_ITEMS: &[&str] = &[
     "blockout",
     // Hierarchy / Parent Container
     "group",
+    // Simple buildings of RaceEdit maps; the editor turns them into blockouts when it opens the file
+    "bcube",
+    "bcone",
+    "bdome",
+    "bcyl",
+    "bcap",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,7 +189,7 @@ pub fn validate_and_normalize(raw_json: &str) -> Result<(String, TrackSummary), 
     let mut easter_count = 0usize;
     for it in items.iter() {
         if let Some(t) = it.get("t").and_then(|v| v.as_str()) {
-            if t == "spawn" {
+            if matches!(t, "spawn" | "sprace" | "sparena" | "spworld" | "spchal") {
                 spawn_count += 1;
             }
             if matches!(
@@ -315,6 +325,28 @@ mod tests {
         }"#;
         let (_, summary) = validate_and_normalize(raw).expect("AI blueprint doc must validate");
         assert_eq!(summary.item_count, 16);
+    }
+
+    #[test]
+    fn validates_raceedit_spawns_and_simple_buildings() {
+        let raw = r#"{
+            "name": "RaceEdit map",
+            "roads": [{"id": 1, "name": "A", "kind": "asphalt", "pa": 9, "lift": 4, "gnd": 1, "pts": [[0,0,0,20],[50,0,0,20]], "feats": []}],
+            "items": [
+                {"id": 2, "t": "sprace", "x": 0, "y": 0, "size": 8, "rot": 90},
+                {"id": 3, "t": "sparena", "x": 10, "y": 0, "size": 8},
+                {"id": 4, "t": "spworld", "x": 20, "y": 0, "size": 8},
+                {"id": 5, "t": "spchal", "x": 30, "y": 0, "size": 8},
+                {"id": 6, "t": "bcube", "x": 40, "y": 0, "size": 20, "w": 12, "h": 9},
+                {"id": 9, "t": "group", "x": 0, "y": 0}
+            ]
+        }"#;
+        let (norm, summary) = validate_and_normalize(raw).expect("RaceEdit map must validate");
+        assert_eq!(summary.item_count, 6);
+        assert_eq!(summary.spawn_count, 4);
+        // What the editor converts must reach it untouched.
+        assert!(norm.contains("\"pa\""));
+        assert!(norm.contains("\"lift\""));
     }
 
     #[test]
