@@ -7,6 +7,7 @@ import { SUB, buildGeo, idx, isSharp, lerpA, r4, wrapA, endDir } from './roadgeo
 import { createRoadOps, isFull, isSoft, isWet, lastPt, sameQ } from './roadops.js';
 import { createJoints, segDist } from './joints.js';
 import { WATER, createRoadTools, isFall, plazaPts, turnAt, turnPts, wrapDeg } from './roadtools.js';
+import { createRoadExtra } from './roadextra.js';
 import { createStrip } from './strip.js';
 import { createMover } from './mover.js';
 import { createLiquids, isPool, lowOf } from './liquids.js';
@@ -117,6 +118,10 @@ const IT = {
   finish: { g: 'race', m: 26, one: 1 },
   // Combat & spawns (Twisted Metal)
   spawn: { g: 'combat', size: 10, m: 18 },
+  sprace: { g: 'combat', size: 8, m: 18 },
+  sparena: { g: 'combat', size: 8, m: 18 },
+  spworld: { g: 'combat', size: 8, m: 18 },
+  spchal: { g: 'combat', size: 8, m: 18 },
   boss: { g: 'combat', size: 16, m: 22 },
   weapon: { g: 'combat', size: 6, m: 16, weapon: 'missile' },
   heal: { g: 'combat', size: 9, m: 18 },
@@ -183,6 +188,8 @@ const IT = {
   note: { g: 'race', size: 0, m: 14 },
 };
 for (const k in IT) IT[k].size ??= 8;
+/** Where a player starts, by what is played there; each kind has a colour of its own. */
+const SPAWN_TINT = { sprace: '#2fae62', sparena: '#e0402f', spworld: '#2f8fe0', spchal: '#e0a21c' };
 const BLOCK_SHAPES = ['box', 'cyl', 'ramp', 'cone', 'dome', 'cap'];
 
 const RANDOM_TRAP_POOL = ['rtrap', 'mine', 'flame', 'saw', 'thorns', 'laser', 'crusher', 'hazard', 'cata'];
@@ -315,8 +322,12 @@ const blank = (mode = 'racing') => ({ name: t().defaultTrackName, mode, laps: mo
 const nid = () => doc.next++;
 const byId = (id) => doc.roads.find((r) => r.id === id);
 /** Only what the eye buttons of the scene list leave visible. */
-const vRoads = () => (doc.roads.some((r) => r.hide) ? doc.roads.filter((r) => !r.hide) : doc.roads);
-const vItems = () => (doc.items.some((i) => i.hide) ? doc.items.filter((i) => !i.hide) : doc.items);
+const seen_ = (o) => !o.hide && !(picking && o.lock);
+const vRoads = () => (doc.roads.every(seen_) ? doc.roads : doc.roads.filter(seen_));
+const vItems = () => (doc.items.every(seen_) ? doc.items : doc.items.filter(seen_));
+/** While something is looked for under the mouse, locked objects are left out. */
+let picking = false;
+const picks = (f) => (...a) => { const was = picking; picking = true; try { return f(...a); } finally { picking = was; } };
 
 /* ---- toast ---- */
 function toast(kind, msg, ms = 3200) {
@@ -605,7 +616,7 @@ function has(r, f, s) {
 
 /* ---- point operations, corners, rivers, fences: they live in their own modules and see the map only through this ---- */
 let statHold = 0;
-const REFUSED = new Set(['opTooFew', 'opPickTwo', 'opTooShort', 'opCutPickMid', 'opCutFilled', 'opCutEnd', 'opCutStep', 'opUniteZ', 'opUnmergePick', 'opNotMerged', 'opPickPoint', 'opRoundEnd', 'opRoundStraight', 'opRoundWeld', 'opFallNeedRiver', 'opFallLake', 'opFallShort', 'opNoTunnels', 'opEditPick', 'opSoftDone']);
+const REFUSED = new Set(['opTooFew', 'opPickTwo', 'opTooShort', 'opCutPickMid', 'opCutFilled', 'opCutEnd', 'opCutStep', 'opUniteZ', 'opUnmergePick', 'opNotMerged', 'opPickPoint', 'opSameRoad', 'opStraightWeld', 'opStraightPick', 'opLinePick', 'opLineRoad', 'opLineNear', 'opLineStart', 'opLineThin', 'opLocked', 'opNoEdge', 'opOneParent', 'opNothingToSort', 'opRoundEnd', 'opRoundStraight', 'opRoundWeld', 'opFallNeedRiver', 'opFallLake', 'opFallShort', 'opNoTunnels', 'opEditPick', 'opSoftDone']);
 /** Says in the status bar what happened, and keeps it there for a moment; a refusal also shows as a message. */
 function tell(key, ...a) {
   const v = t()[key], s = typeof v === 'function' ? v(...a.map((x) => (key === 'opRounded' ? m1(x) : x))) : v;
@@ -619,18 +630,25 @@ const CTX = {
   commit, undo: () => undo(), last: () => last, par: (k) => P[k], newName: nameLike, select: (r) => { sel = { r }; },
   // Rivers from before keep the heights and bridges they were given by hand.
   bridges: (r) => (r.auto ? RTL.bridges(r) : 0), riverZ: (r) => { if (r.auto) RTL.riverZ(r); }, welds: () => OPS.welds(), sides: (r) => OPS.sides(r), rockAbove,
+  flow: (q, R, ws) => XTR.flow(q, R, ws), toEdge: () => XTR.mergeEdge(), halfName: (n, left) => t().roadHalf(n, left),
 };
 const OPS = createRoadOps(CTX);
 const RTL = createRoadTools(CTX, OPS);
 const JNT = createJoints(CTX);
+const XTR = createRoadExtra(CTX, OPS, JNT);
 /** The objects of the list, then everything that hangs on them, level by level. */
 function withKids(set) {
   const kids = new Map();
   for (const r of doc.roads) if (r.par) kids.set(r.par, [...(kids.get(r.par) || []), { r }]);
   for (const it of doc.items) if (it.par) { const l = kids.get(it.par); if (l) l.push({ it }); else kids.set(it.par, [{ it }]); }
-  if (!kids.size) return set;
+  const cut_ = doc.roads.some((r) => r.fam);
+  if (!kids.size && !cut_) return set;
   const out = [...set], seen = new Set(out.map(objOf));
-  for (const s of out) for (const k of kids.get(objOf(s).id) || []) if (!seen.has(objOf(k))) { seen.add(objOf(k)); out.push(k); }
+  for (const s of out) {
+    for (const k of kids.get(objOf(s).id) || []) if (!seen.has(objOf(k))) { seen.add(objOf(k)); out.push(k); }
+    // The pieces of a road that was cut lengthwise are one object.
+    if (cut_ && s.r?.fam) for (const r of XTR.kin(s.r)) if (!seen.has(r)) { seen.add(r); out.push({ r }); }
+  }
   return out;
 }
 const MOV = createMover({ ...CTX, withKids, freshGround: () => { if (!LAND || landOld) makeLand(); }, inArena: (a, x, y) => ptInPoly(arenaPoly(a), x, y), pos, itemZ: (i) => itemZ(i), baseZ: (i) => baseItemZ(i), scale: (it, was, f) => applyGizmoScale(it, was, 'u', f), moved: (land) => { if (land) landOld = true; } }, OPS, RTL);
@@ -785,7 +803,7 @@ function setPointSweepMode(on) {
 function sweepPtsAt(X, Y, roadId = null, radius = 22) {
   let added = 0, lockedRoad = roadId;
   for (const r of vRoads()) {
-    if (lockedRoad && r.id !== lockedRoad) continue;
+    if ((lockedRoad && r.id !== lockedRoad) || r.lock) continue;
     if (isPool(r) && OPS.S.ed !== r.id) continue;
     for (let i = 0; i < r.pts.length; i++) {
       const p = r.pts[i];
@@ -877,7 +895,7 @@ function choose(s, { add = false, whole = false } = {}) {
   SEL.open = 0;
 }
 function selectAll() {
-  const l = allObjs().filter((s) => !objOf(s).hide);
+  const l = allObjs().filter((s) => !objOf(s).hide && !objOf(s).lock);
   if (!l.length) return;
   if (tool !== 'sel') { tool = 'sel'; refreshTools(); }
   setSelection(l.map(keyOf), l.at(-1)); panel(); draw();
@@ -950,10 +968,122 @@ function showObjs(list, on) {
   commit();
 }
 const toggleShown = (list) => { if (list.length) showObjs(list, !list.some((s) => !objOf(s).hide)); };
+/* locked objects stay where they are and the mouse goes through them; the list still chooses them */
+function lockObjs(list, on) {
+  for (const s of list) if (on) objOf(s).lock = true; else delete objOf(s).lock;
+  if (on && OPS.S.ed && byId(OPS.S.ed)?.lock) editMode(false);
+  commit(); panel(); draw();
+}
+const toggleLock = () => { const l = chosen(); if (l.length) lockObjs(l, !l.every((s) => objOf(s).lock)); };
+/** True, and says so, when something that is chosen is locked. */
+const stuck = () => { if (!chosen().some((s) => objOf(s).lock)) return false; tell('opLocked'); return true; };
+
+/** Puts objects right before or after another one in the list, under the same parent and in the same group. */
+function placeBeside(list, p, behind) {
+  const o = objOf(p), go = [];
+  for (const s of list) {
+    if (objOf(s) === o) continue;
+    if (o.par && withKids([s]).some((q) => objOf(q).id === o.par)) { toast('info', t().parLoop, 3600); return; }
+    go.push(s);
+  }
+  if (!go.length) return;
+  for (const s of go) for (const k of ['par', 'grp']) if (o[k]) objOf(s)[k] = o[k]; else delete objOf(s)[k];
+  // Roads and objects are kept in two lists, so among each other only those of one kind have an order.
+  const arr = p.r ? doc.roads : doc.items, mine = go.map(objOf).filter((q) => arr.includes(q)), rest = arr.filter((q) => !mine.includes(q));
+  rest.splice(rest.indexOf(o) + (behind ? 1 : 0), 0, ...mine);
+  if (p.r) doc.roads = rest; else doc.items = rest;
+  SEL.memo = null;
+  commit(); panel(); draw();
+}
+/** The chosen objects become the first or the last in the list. */
+function placeAtEnd(first) {
+  const mine = new Set(chosen().map(objOf));
+  if (!mine.size) return;
+  for (const k of ['roads', 'items']) { const a = doc[k].filter((o) => mine.has(o)), b = doc[k].filter((o) => !mine.has(o)); doc[k] = first ? [...a, ...b] : [...b, ...a]; }
+  SEL.memo = null;
+  commit(); panel(); draw();
+}
+/** An empty parent group under the chosen object. */
+function emptyChild() {
+  const s = !multi() && keyOf(sel) ? sel : null;
+  if (!s) { tell('opOneParent'); return; }
+  const o = objOf(s), c = MOV.center([s]), grp = add(mk('group', c[0], c[1]));
+  grp.par = o.id;
+  outlinerShut.delete(o.id);
+  clearPointSel(); setSelection([keyOf({ it: grp })], { it: grp });
+  if (tool !== 'sel') { tool = 'sel'; refreshTools(); }
+  commit(); panel(); draw();
+}
+/** New objects hang on this one until it is switched off again. */
+function defaultParent() {
+  const s = !multi() && keyOf(sel) ? sel : null;
+  if (s && doc.dpar !== objOf(s).id) { doc.dpar = objOf(s).id; toast('ok', t().dparOn(nameOf(objOf(s))), 3200); }
+  else if (doc.dpar) { delete doc.dpar; toast('info', t().dparOff, 2400); }
+  else { tell('opOneParent'); return; }
+  commit(); panel();
+}
+/** Everything that lies free in the list goes under parent groups by what it is: roads, plazas, buildings, … */
+function sortIntoGroups() {
+  const by = new Map(), kind = (s) => {
+    if (s.r) return isWet(s.r) ? 'water' : s.r.kind === 'field' ? 'fields' : s.r.closed && s.r.fill ? 'plazas' : 'roads';
+    const g = IT[s.it.t].g;
+    if (s.it.t === 'spawn' || SPAWN_TINT[s.it.t]) return 'spawns';
+    if (g === 'trap' || g === 'hazard') return 'traps';
+    if (g === 'prize') return 'prizes';
+    if (g === 'ground' || ['mount', 'rock', 'cave'].includes(s.it.t)) return 'land';
+    return g === 'world' || g === 'arena' ? 'buildings' : null;
+  };
+  const names = t().sortNames;
+  for (const s of allObjs()) { const o = objOf(s), k = !o.par && !o.grp && !(o.t === 'group') && kind(s); if (k) by.set(k, [...(by.get(k) || []), s]); }
+  if (!by.size) { tell('opNothingToSort'); return; }
+  for (const k of Object.keys(names)) {
+    const l = by.get(k); if (!l) continue;
+    let p = doc.items.find((i) => i.t === 'group' && !i.par && i.title === names[k]);
+    if (!p) { const c = MOV.center(l); p = add(mk('group', c[0], c[1])); p.title = names[k]; outlinerShut.add(p.id); }
+    for (const s of l) objOf(s).par = p.id;
+  }
+  commit(); panel(); draw();
+  toast('ok', t().sortDone([...by.values()].reduce((n, l) => n + l.length, 0), by.size), 3200);
+}
+/** The name of what is chosen, ready to be typed over. */
+function renameChosen() {
+  if (!keyOf(sel) && !sel?.f) return;
+  if (sel.f) sel = { r: sel.r };
+  if (!panelShown('right')) togglePanel('right');
+  panel(); showRightTab('props');
+  const n = $(multi() ? 'sname' : sel.it ? 'am-name' : 'rn');
+  if (!n) return;
+  const was = n.value;
+  n.focus(); n.select();
+  n.addEventListener('keydown', (e) => {
+    if (!['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.code === 'Escape') n.value = was;
+    n.blur(); cv.focus();
+  });
+}
+/** Lifted things: does the ground come up with them, or do they hang in the air? */
+const groundStays = (o) => (o.pts ? !!o.air : !o.gnd);
+const canGround = (s) => (s.r ? !isPool(s.r) : !s.it.r && !['arena', 'mount', 'cam_pin', 'group'].includes(s.it.t));
+function toggleGround() {
+  const l = chosen().filter(canGround);
+  if (!l.length) return;
+  const on = l.some((s) => groundStays(objOf(s)));
+  for (const s of l) { const o = objOf(s); if (s.r) { if (on) delete o.air; else o.air = true; } else if (on) o.gnd = true; else delete o.gnd; }
+  commit(); panel(); draw();
+  toast('ok', on ? t().gndOn : t().gndOff, 2800);
+}
+/** The stretch between two chosen points becomes straight, or the road is cut lengthwise there. */
+function roadWork(what) {
+  if (act) return;
+  if (what === 'line') XTR.lineCut(); else if (what === 'straight') XTR.straightSel(); else if (what === 'edge') { if (!XTR.mergeEdge()) tell('opNoEdge'); }
+  panel(); draw();
+}
 const allObjs = () => [...doc.roads.map((r) => ({ r })), ...doc.items.map((it) => ({ it }))];
 
 /** A group needs at least two parts; what is left of a smaller one is an object like any other. */
 function tidyGroups() {
+  if (doc.dpar && !anyObj(doc.dpar)) delete doc.dpar;
   if (doc.roads.some((r) => r.par) || doc.items.some((i) => i.par)) {
     const ids = new Set([...doc.roads, ...doc.items].map((o) => o.id));
     for (const o of [...doc.roads, ...doc.items]) if (o.par && !ids.has(o.par)) delete o.par;
@@ -992,10 +1122,20 @@ function ungroupChosen() {
 
 /* ---- undo, save, autosave ---- */
 const STORE_KEY = 'cyberlands-track';
+/** The number the next new object gets, as it was after the last change: what is not below it is new. */
+let fresh = 1;
+/** With a default parent chosen, whatever a tool draws or places hangs on it at once. */
+function hangNew() {
+  if (!doc.dpar || tool === 'sel' || tool === 'erase' || !anyObj(doc.dpar)) return;
+  for (const s of allObjs()) { const o = objOf(s); if (o.id >= fresh && !o.par && !o.grp && o.id !== doc.dpar) o.par = doc.dpar; }
+}
 function commit() {
   followKids();
   if (KID?.on) MOV.settle(KID.h);
+  XTR.refam();
+  hangNew();
   tidyGroups();
+  fresh = doc.next;
   const s = JSON.stringify(doc);
   if (s === last) return;
   hist.push(last);
@@ -1043,6 +1183,7 @@ function load(d, keep, markClean = false) {
   if (typeof activeCamId !== 'undefined') { if (!keep || !getActiveCamera()) { activeCamId = null; pilotCam = false; } }
   act = null;
   jA = null;
+  fresh = doc.next;
   last = JSON.stringify(doc);
   if (markClean) savedSnapshot = last;
   if (!keep) { hist = []; fut = []; }
@@ -1208,9 +1349,9 @@ function drawItemGlyph(c, tp, it = {}) {
     case 'start': case 'finish':
       for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) B_(-0.12 + j * 0.12, -0.5 + i * 0.125, 0.12, 0.125, (i + j) % 2 ? '#fff' : tp === 'start' ? '#1f9d57' : '#111');
       break;
-    case 'spawn':
-      C(0, 0, 0.48); F('#162112'); L('#d4ff3a', 0.1);
-      P_(0.32, 0, -0.22, -0.26, -0.08, 0, -0.22, 0.26); F('#d4ff3a');
+    case 'spawn': case 'sprace': case 'sparena': case 'spworld': case 'spchal':
+      C(0, 0, 0.48); F('#162112'); L(SPAWN_TINT[tp] || '#d4ff3a', 0.1);
+      P_(0.32, 0, -0.22, -0.26, -0.08, 0, -0.22, 0.26); F(SPAWN_TINT[tp] || '#d4ff3a');
       break;
     case 'boss':
       C(0, 0, 0.5); F('rgba(255,60,95,0.28)'); L('#ff4d6d', 0.1);
@@ -2498,7 +2639,7 @@ const mk = (tp, x, y, q) => {
     const cnt = doc ? doc.items.filter((x) => x.t === 'group').length + 1 : 1;
     it.title = t().groupDefaultName(cnt);
   }
-  const attachable = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher'].includes(tp);
+  const attachable = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher', ...Object.keys(SPAWN_TINT)].includes(tp);
   if (q && attachable) {
     it.r = q.r.id; it.s = q.s; it.side = o.one ? 0 : q.side;
   }
@@ -2734,6 +2875,7 @@ function editMode(on) {
   if (on) {
     const r = sel && sel.r;
     if (!r) { tell('opEditPick'); return; }
+    if (r.lock) { tell('opLocked'); return; }
     if (tool !== 'sel') setTool('sel');
     S.ed = r.id; sel = { r }; S.weld = new Set(); OPS.refreshWelds();
   } else S.ed = 0;
@@ -2762,10 +2904,11 @@ function guardEdit() {
 }
 /** Every place that can be taken hold of: of the road being edited, or of all roads. */
 function eachPt(all) {
-  const out = [], n = ptStep();
+  const out = [], n = ptStep(), me = byId(OPS.S.ed), fam = me ? XTR.kin(me) : [];
   for (const r of vRoads()) {
-    if (r.id !== OPS.S.ed && !all) continue;
+    if (r.id !== OPS.S.ed && !fam.includes(r) && (!all || r.lock)) continue;
     r.pts.forEach((p, i) => {
+      if (XTR.hidden(r, i)) return;
       if (i % n && i !== r.pts.length - 1 && !p[10]) return;
       for (const k of OPS.sides(r)) if (k === 'c' || p[3] * viewK() >= 14) out.push({ r: r.id, i, k });
     });
@@ -2794,6 +2937,9 @@ function editDown(e, m) {
     draw(1); return;
   }
   if (!q) { if (S.psel.length || S.one) { S.psel = []; S.one = null; panel(); } navStart(softNav(e) || 'orbit', e.offsetX, e.offsetY); draw(1); return; }
+  const prior = S.psel.length === 1 && S.psel[0].k === 'c' ? S.psel[0] : null;
+  // The other pieces of a road that was cut lengthwise are open for editing too.
+  if (q.r !== S.ed && XTR.kin(byId(S.ed)).some((o) => o.id === q.r)) { S.ed = q.r; sel = { r: byId(q.r) }; }
   const r = byId(q.r), z = D3 ? OPS.pp(q).z : null;
   if (OPS.isEnd(q) && !r.own && q.k !== 'c' && !(OPS.picked(q) && S.psel.length > 1) && !S.weld.has(OPS.key(q))) { S.psel = []; S.one = null; act = { cor: 1, r, e: q.i > 0 ? 1 : 0, c: q.k, z, mv: 0 }; draw(1); return; }
   if (!OPS.picked(q)) {
@@ -2802,6 +2948,7 @@ function editDown(e, m) {
     panel();
   }
   grabPts(q, e, m, z);
+  if (e.shiftKey && prior && q.k === 'c' && prior.r === q.r && prior.i !== q.i) act.line = prior;
 }
 function grabPts(q, e, m, z, free_) {
   const w = D3 ? pick3(m.X, m.Y, z) : m;
@@ -2820,6 +2967,7 @@ function editMove(e, m) {
 }
 function editUp(a) {
   const S = OPS.S, q = a.mp;
+  if (!a.mv && a.line) { XTR.straighten(a.line, q); panel(); return; }
   if (!a.mv) {
     const r0 = byId(q.r);
     if (a.free) { if (r0) selectRoadPoint(r0, q.i, q.k || 'c'); panel(); }
@@ -2827,12 +2975,14 @@ function editUp(a) {
     return;
   }
   const r = byId(q.r);
-  if (S.psel.length === 1 && q.k === 'c' && OPS.isEnd(q) && !r.own && !a.lift) endSnapKeepZ(r, q.i > 0);
+  const snap = S.psel.length === 1 && q.k === 'c' && OPS.isEnd(q) && !r.own && !a.lift;
+  if (snap) endSnapKeepZ(r, q.i > 0);
   if (a.lift) for (const p of S.psel) { const o = byId(p.r); if (isWet(o)) o.hz = true; }
   OPS.settle(a.ms.map((x) => x.r));
   const ends = a.lift ? [] : S.psel.filter((p) => p.k === 'c' && OPS.isEnd(p)).map((p) => [byId(p.r), p.i > 0 ? 1 : 0]);
   const settledOne = S.psel.length === 1 && S.psel[0].k === 'c' ? S.psel[0] : null;
   if (!OPS.unite(ends, a.ms, false)) {
+    const hung = !snap && ends.length && XTR.cling(clamp(12 / viewK(), 2, 5));
     RTL.allBridges();
     if (settledOne && byId(settledOne.r)?.pts[settledOne.i]) {
       const rr = byId(settledOne.r);
@@ -2841,6 +2991,7 @@ function editUp(a) {
       S.psel = []; S.one = null;
     }
     commit();
+    if (hung) tell('opOnEdge');
   }
 }
 function boxUp([x0, y0, x1, y1]) {
@@ -2848,7 +2999,7 @@ function boxUp([x0, y0, x1, y1]) {
   if (X - x <= 3 && Y - y <= 3) return;
   for (const r of vRoads()) for (const k of OPS.sides(r)) for (let i = 0; i < r.pts.length; i++) {
     const q = { r: r.id, i, k }, p = spotOf(q);
-    if (p && p[0] >= x && p[0] <= X && p[1] >= y && p[1] <= Y && !OPS.picked(q)) S.psel.push(q);
+    if (p && !r.lock && !XTR.hidden(r, i) && p[0] >= x && p[0] <= X && p[1] >= y && p[1] <= Y && !OPS.picked(q)) S.psel.push(q);
   }
   if (S.psel.length === 1 && S.psel[0].k === 'c') { const rr = byId(S.psel[0].r); if (rr) selectRoadPoint(rr, S.psel[0].i, 'c'); }
   else S.one = null;
@@ -2924,6 +3075,7 @@ function editDo(what, arg) {
   else if (what === 'unmerge') OPS.unmerge();
   else if (what === 'cut') OPS.cutRoad();
   else if (what === 'del') OPS.delPts();
+  else if (what === 'line' || what === 'straight' || what === 'edge') { roadWork(what); return; }
   else if (what === 'sharp') RTL.sharp();
   else if (what === 'round') RTL.roundSel(false);
   else if (what === 'done') { editMode(false); return; }
@@ -3156,7 +3308,7 @@ function join(a, b) {
     const g = geo(r);
     for (const [f, x, y] of k.F) { f.a = lerpA(g.S, x + sh); f.b = lerpA(g.S, y + sh); r.feats.push(f); }
     for (const [i, x] of k.I) { i.r = r.id; i.s = lerpA(g.S, x + sh); }
-    doc.roads = doc.roads.filter((q) => q !== o);
+    doc.roads = doc.roads.filter((q) => q !== o); XTR.wed(r, o);
   } else if (a.end != null) {
     r = a.r; const q = jpos(b), w = jpos(a).w, fw = r.kind === 'field' && b.r.kind !== 'field';
     if (gap < 6) { const p = r.pts.at(a.end ? -1 : 0); p[0] = q.x; p[1] = q.y; p[2] = q.z; dirty(r); }
@@ -3180,10 +3332,10 @@ function drag(a, m) {
   dirty(r); regrip(r, a.k);
 }
 
-function eraseAt(m) {
+const eraseAt = picks((m) => {
   const R = O.er;
   doc.items = doc.items.filter((i) => {
-    if (i.hide) return true;
+    if (i.hide || i.lock) return true;
     const p = pos(i);
     if (i.t === 'arena') return hyp(p.x - m.x, p.y - m.y) > R;
     return hyp(p.x - m.x, p.y - m.y) > R + Math.min(i.w || i.size, 18) / 2;
@@ -3198,7 +3350,7 @@ function eraseAt(m) {
     if (O.erRoad) cut(r, m, R);
   }
   if (sel && !alive()) sel = null;
-}
+});
 
 const alive = () => (sel.it ? doc.items.includes(sel.it) : doc.roads.includes(sel.r) && (!sel.f || sel.r.feats.includes(sel.f)));
 function free(i) { const p = pos(i); i.x = p.x; i.y = p.y; i.rot = Math.round((p.a * 180) / Math.PI); delete i.r; delete i.s; delete i.side; }
@@ -3213,7 +3365,7 @@ function cut(r, m, R) {
   doc.roads.splice(doc.roads.indexOf(r), 1);
   const used = new Set();
   runs.forEach((q, j) => {
-    const nr = { id: nid(), name: r.name + (runs.length > 1 ? ` (${j + 1})` : ''), kind: r.kind, closed: false, ...Object.fromEntries(['slow', 'cond', 'own', 'deep', 'step', 'auto', 'hz', 'liq', 'lc', 'low', 'dmg'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])), pts: q.map((i) => [...r.pts[i]]), feats: [] };
+    const nr = { id: nid(), name: r.name + (runs.length > 1 ? ` (${j + 1})` : ''), kind: r.kind, closed: false, ...Object.fromEntries(['slow', 'cond', 'own', 'deep', 'step', 'auto', 'hz', 'liq', 'lc', 'low', 'dmg', 'fam', 'lane', 'air'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])), pts: q.map((i) => [...r.pts[i]]), feats: [] };
     doc.roads.push(nr);
     const G = geo(nr), u = (v) => { const w = r.closed ? mod(v - q[0], n) : v - q[0]; return w >= 0 && w <= q.length - 1 ? lerpA(G.S, w * SUB) : null; };
     for (const [f, a, b] of F) { const A = u(a), B_ = u(b); if (A != null && B_ != null && B_ > A) nr.feats.push({ ...f, a: A, b: B_ }); }
@@ -3223,7 +3375,7 @@ function cut(r, m, R) {
 }
 
 // Tiered hit testing: 'small' (pickups/spawns/traps/secrets/notes) -> 'struct' (buildings/mountains/walls/hazards) -> 'floor' (arenas/ground)
-function hitItem(m, tier) {
+const hitItem = picks((m, tier) => {
   let b = null;
   for (const i of vItems()) {
     if (i.t === 'easter' && i.hidden && !O.secrets) continue;
@@ -3251,20 +3403,20 @@ function hitItem(m, tier) {
     if (d < R && (!b || d / R < b.d)) b = { it: i, d: d / R };
   }
   return b;
-}
+});
 
-function hitPt(m) {
+const hitPt = picks((m) => {
   let b = null;
   for (const r of vRoads()) {
     const n = ptStep(r);
     r.pts.forEach((p, i) => {
       if (i % n && i !== r.pts.length - 1) return;
       const d = sdist(p[0], p[1], () => p[2] + 0.5, m);
-      if (d < 8 && (!b || d < b.d)) b = { r, i, d };
+      if (d < 8 && (!b || d < b.d) && !XTR.hidden(r, i)) b = { r, i, d };
     });
   }
   return b;
-}
+});
 
 /* ---- custom Note modal ---- */
 let pendingNotePos = null;
@@ -3292,7 +3444,8 @@ function closeNoteModal(confirm) {
   cv.focus();
 }
 
-function down(e) {
+const down = (e) => (tool === 'sel' ? picks(press)(e) : press(e));
+function press(e) {
   closeMenus();
   closeBasicFlyout();
   cv.focus();
@@ -3302,6 +3455,7 @@ function down(e) {
     return;
   }
   cv.setPointerCapture(e.pointerId);
+  if (copyDrag(e)) return;
   const nav = navMode(e);
   if (nav) { navStart(nav, e.offsetX, e.offsetY, e.button); return; }
   if (e.button) return;
@@ -3487,18 +3641,18 @@ function pressObj(s, e, m) {
   const hasKids = withKids(chosen()).length > 1;
   if (multi() || s.r || hasKids) {
     const z = D3 ? (s.it ? itemZ(s.it) : m.z ?? 0) : null, w = D3 ? pick3(m.X, m.Y, z) : m;
-    act = { objs: chosen(), pick: was ? s : null, x0: w.x, y0: w.y, z, X: m.X, Y: m.Y, h: null };
+    act = { objs: chosen().filter((q) => !objOf(q).lock), pick: was ? s : null, x0: w.x, y0: w.y, z, X: m.X, Y: m.Y, h: null };
   } else {
     const q = pos(s.it), z = D3 ? itemZ(s.it) : null, w = D3 ? pick3(m.X, m.Y, z) : m;
     act = { it: s.it, ox: q.x - w.x, oy: q.y - w.y, mv: 0, z };
   }
   panel(); draw();
 }
-const hitRoad = (m) => {
+const hitRoad = picks((m) => {
   const q = nearest(m.x, m.y, 4 / view.k);
   if (q && q.d <= q.w / 2 && q.r.kind !== 'field') return q.r;
   return onFence(m)?.r || onVerge(m)?.r || q?.r || vRoads().find((r) => inside(r, m.x, m.y)) || null;
-};
+});
 /** The object under the mouse, in the order a click takes them. */
 function hitObj(m) {
   const i = hitItem(m, 'small') || hitItem(m, 'struct');
@@ -3509,7 +3663,7 @@ function hitObj(m) {
   return f ? { it: f.it } : null;
 }
 /** Ctrl and the left button: a click adds one object, a drag adds all inside the frame. */
-function chooseUp({ box: [x0, y0, x1, y1], pick: hit }) {
+const chooseUp = picks(({ box: [x0, y0, x1, y1], pick: hit }) => {
   const [x, X, y, Y] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
   if (X - x <= 3 && Y - y <= 3) { if (hit) choose(hit, { add: true }); }
   else {
@@ -3521,7 +3675,7 @@ function chooseUp({ box: [x0, y0, x1, y1], pick: hit }) {
     if (last_) setSelection([...keys], last_);
   }
   panel(); draw();
-}
+});
 function paintBox(c) {
   if (!act?.choose) return;
   const [x0, y0, x1, y1] = act.box;
@@ -3574,7 +3728,7 @@ function ringRoad(c, R) {
 /** Puts an item at a point; the kinds that ride on roads catch onto one that passes there. */
 function moveItemTo(i, x, y) {
   const o = IT[i.t];
-  const on = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher'].includes(i.t);
+  const on = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher', ...Object.keys(SPAWN_TINT)].includes(i.t);
   const q = on && nearest(x, y, 4);
   if (q) { if (!i.r) i.rot = 0; i.r = q.r.id; i.s = q.s; i.side = o.one ? 0 : q.side; }
   else { if (i.r) free(i); i.x = x; i.y = y; }
@@ -3701,6 +3855,9 @@ function move(e) {
     act.cur = act.r.closed ? clamp(act.cur + d, -L * 0.95, L * 0.95) : act.cur + d;
     const a = act.s0 + Math.min(0, act.cur), b = act.s0 + Math.max(0, act.cur);
     act.feat.a = act.r.closed ? mod(a, L) : a; act.feat.b = act.r.closed ? mod(b, L) : Math.max(b, a + 0.1);
+  } else if (act.put && SPAWN_TINT[act.last?.t]) {
+    // Pressed and pulled: that is where the car looks at the start.
+    if (hyp(m.x - act.last.x, m.y - act.last.y) > 2) act.last.rot = Math.round(mod((Math.atan2(m.y - act.last.y, m.x - act.last.x) * 180) / Math.PI, 360));
   } else if (act.put) {
     const p = P[tool], D = p.R ? p.R * 0.5 : p.gap;
     if (D && hyp(m.x - act.lx, m.y - act.ly) >= D) {
@@ -3720,6 +3877,7 @@ function up() {
   if (!a) return;
   cv.style.cursor = tool === 'sel' ? 'default' : 'crosshair';
   if (a.nav) { navEnd(); return; }
+  if (a.copy) { if (a.mv || a.h || a.gz?.mv) toast('ok', t().copyDone, 1600); else { dropCopies(...a.copy); return; } }
   if (a.soft) { if (a.pick) choose(a.pick, { add: true }); panel(); draw(); return; }
   if (a.choose) { chooseUp(a); return; }
   if (a.objs) {
@@ -3741,7 +3899,7 @@ function up() {
       panel(); draw(); return;
     }
     const found = a.add ? [...activePointSels()] : [];
-    const targetRoads = a.roadId && byId(a.roadId) ? [byId(a.roadId)] : vRoads().filter((r) => !isPool(r));
+    const targetRoads = a.roadId && byId(a.roadId) ? [byId(a.roadId)] : vRoads().filter((r) => !isPool(r) && !r.lock);
     for (const r of targetRoads) {
       for (let i = 0; i < r.pts.length; i++) {
         const sp = spotOf({ r: r.id, i, k: 'c' });
@@ -4076,7 +4234,7 @@ function baseItemZ(i) {
   if (i.r && byId(i.r)) return surf(byId(i.r), i.s, i.side);
   const az = arenaZAt(i.x, i.y, i);
   if (az !== null && i.t !== 'mount') return az + 0.15;
-  return groundAt(i.x, i.y);
+  return groundAt(i.x, i.y) - (i.gnd && LAND?.up ? bilinear(LAND, LAND.up, i.x, i.y) : 0);
 }
 function itemZ(i) {
   if (i.t === 'arena') return i.h ?? 0;
@@ -4103,7 +4261,7 @@ function makeLand() {
   let base = 1e9;
   const src = [];
   for (const r of doc.roads) {
-    if (isPool(r)) continue; // it lies in the ground, the ground does not follow it
+    if (isPool(r) || r.air) continue; // a pool lies in the ground, and under what hangs in the air the ground stays as it is
     const g = geo(r), st_ = Math.max(1, Math.ceil(r.pts.length / 90));
     r.pts.forEach((p, i) => {
       base = Math.min(base, p[2]);
@@ -4168,6 +4326,17 @@ function makeLand() {
   LAND = { x, y, c, n, m, H, base };
   MB = new Map(doc.items.filter((i) => i.t === 'mount').map((i) => [i.id, { x: i.x, y: i.y, z: groundAt(i.x, i.y) - 6 }]));
 
+  // Lifted objects that take the ground along: it comes up under them and slopes away around them.
+  const up = doc.items.some((i) => i.gnd && i.zOff && !i.r) ? new Float32Array(n * m) : null, H0 = up && H.slice();
+  if (up) {
+    for (const i of doc.items) {
+      if (!i.gnd || !i.zOff || i.r) continue;
+      const rad = (i.w ? hyp(i.w, i.d || i.w) : i.size || 10) / 2 + c, out = Math.max(Math.abs(i.zOff) * 1.6, 2 * c);
+      near_(i.x, i.y, rad + out, (q, d) => { const v = i.zOff * ss(1 - (d - rad) / out); if (Math.abs(v) > Math.abs(up[q])) up[q] = v; });
+    }
+    for (let q = 0; q < up.length; q++) H[q] += up[q];
+  }
+
   for (const r of doc.roads) {
     if (isPool(r)) continue;
     const g = geo(r), falls_ = steps.filter((q) => q.r === r);
@@ -4202,7 +4371,9 @@ function makeLand() {
     });
   }
 
-  LAND = { x, y, c, n, m, H, H1: H, base };
+  // How much of the height came from those objects: they themselves are measured from the ground without it.
+  if (up) for (let q = 0; q < up.length; q++) up[q] = H[q] - Math.min(H0[q], H[q] - Math.min(up[q], 0));
+  LAND = { x, y, c, n, m, H, H1: H, base, up };
   landOld = false;
   landMesh();
 }
@@ -4235,8 +4406,9 @@ function landMesh() {
 let MB = new Map();
 const mountBase = (i) => { const q = MB.get(i.id); return q && q.x === i.x && q.y === i.y ? q.z : groundAt(i.x, i.y) - 6; };
 /** The faces of a mountain, the same for drawing and for finding tunnels: [corner, corner, corner, which], 0–1 rock, 2 top. */
+const mountSeed = (i) => i.seed ?? i.id * 17 + Math.round(i.x);
 function mountFaces(i) {
-  const rad = (i.size || 120) / 2, h = i.h || 80, seed = i.id * 17 + Math.round(i.x), n = 9, z = mountBase(i), A = [], C_ = [], out = [];
+  const rad = (i.size || 120) / 2, h = i.h || 80, seed = mountSeed(i), n = 9, z = mountBase(i), A = [], C_ = [], out = [];
   for (let j = 0; j < n; j++) {
     const a = (j / n) * TAU, u = 0.8 + (((seed + j * 13) % 7) / 7) * 0.35, v = 0.34 + (((seed + j * 19) % 5) / 5) * 0.16;
     A.push([i.x + Math.cos(a) * rad * u, i.y + Math.sin(a) * rad * u, z]);
@@ -4389,7 +4561,7 @@ function thing(i) {
 
   // ── 3D FACETED MOUNTAIN PEAK ──
   if (i.t === 'mount') {
-    const rad = (S || 120) / 2, h = i.h || 80, seed = i.id * 17 + Math.round(i.x), baseZ = mountBase(i);
+    const rad = (S || 120) / 2, h = i.h || 80, seed = mountSeed(i), baseZ = mountBase(i);
     const rockLo = K('#5b646d'), cols = [rockLo, K('#78838e'), h >= 42 ? K('#e6eef5') : K('#78838e')], hole = tunnelTest(i);
     if (hole) hole.near = tunnelNear(i);
     for (const [a, b, c, w] of mountFaces(i)) { if (hole) holed(a, b, c, cols[w], hole); else tri(a, b, c, cols[w]); }
@@ -4807,9 +4979,9 @@ function thing(i) {
 
   const F = fr(p.x, p.y, z, p.a, s);
   switch (i.t) {
-    case 'spawn':
+    case 'spawn': case 'sprace': case 'sparena': case 'spworld': case 'spchal':
       cone3(F, 0, 0, 0, 0.5, S * 0.52, S * 0.46, 8, K('#1e2918'));
-      quad(F(S * 0.38, 0, 0.65), F(-S * 0.26, -S * 0.28, 0.65), F(-S * 0.1, 0, 0.65), F(-S * 0.26, S * 0.28, 0.65), K('#d4ff3a'));
+      quad(F(S * 0.38, 0, 0.65), F(-S * 0.26, -S * 0.28, 0.65), F(-S * 0.1, 0, 0.65), F(-S * 0.26, S * 0.28, 0.65), K(SPAWN_TINT[i.t] || '#d4ff3a'));
       break;
     case 'boss':
       cone3(F, 0, 0, 0, 0.6, S * 0.52, S * 0.45, 10, K('#45121d'));
@@ -4969,7 +5141,7 @@ function road3(r) {
   const lq = isWet(r) && LIQ.liqOf(r), low3 = lowOf(r);
   const wood = r.kind === 'wood', metal = r.kind === 'metal', field = r.kind === 'field', river = r.kind === 'river', rail = r.kind === 'rail';
   const base = hx(roadColor(r) || '#94795a');
-  const low = (p, b) => (b ? p[2] - (wood ? 1.3 : 2.2) : Math.min(p[2] - 2.5, groundAt(p[0], p[1]) - 0.6));
+  const low = (p, b) => (b || r.air ? p[2] - (wood ? 1.3 : 2.2) : Math.min(p[2] - 2.5, groundAt(p[0], p[1]) - 0.6));
   const dn = (p, z) => [p[0], p[1], z];
 
   for (let i = 0; i < n - 1; i++) {
@@ -5730,7 +5902,7 @@ function paint3(c, clean) {
 }
 
 /* ==== 3D / 2D Transform Gizmo, World Coordinate Grid & Interactive Axes Triad ==== */
-const GIZMO = { mode: 'all', space: 'world', snap: false, lock: null, hover: null, triadHover: null };
+const GIZMO = { mode: 'all', space: 'world', at: 'auto', snap: false, lock: null, hover: null, triadHover: null };
 const lastPtr = { X: 600, Y: 360 };
 // Where the pointer is in the window, over any panel, so Shift+A can open right there.
 const winPtr = { x: 480, y: 260 };
@@ -5804,7 +5976,7 @@ function gizTarget() {
   if (tool !== 'sel' || PL) return null;
   const pts = activePointSels();
   if (pts.length) return { pts };
-  if (OPS.S.ed) return null;
+  if (OPS.S.ed || chosen().some((s) => objOf(s).lock)) return null;
   const l = multi();
   if (l) return { set: l };
   if (sel?.it) {
@@ -5816,7 +5988,8 @@ function gizTarget() {
 }
 function setFrame(set) {
   const gz = act?.gz?.h ? act.gz : null, m = gz?.m;
-  const singleParent = set.length === 1 && set[0].it ? set[0].it : null;
+  // 'auto': a parent by its own point, several objects by their middle. The other two hold everything by one or by the other.
+  const singleParent = set.length === 1 && set[0].it && GIZMO.at !== 'center' ? set[0].it : null, byLast = GIZMO.at === 'pivot' && !singleParent && sel;
   let c;
   if (gz) {
     c = [gz.O0[0] + (m?.dx || 0), gz.O0[1] + (m?.dy || 0), gz.O0[2] + (m?.dz || 0)];
@@ -5826,7 +5999,8 @@ function setFrame(set) {
     const lift = D3 ? (singleParent.t === 'cam_pin' ? singleParent.h ?? 18 : tall ? Math.min((singleParent.h || 16) * 0.3, 14) : singleParent.t === 'group' ? 1.5 : 2.2) : 0;
     c = [p.x, p.y, z0 + lift];
   } else {
-    c = MOV.center(set);
+    c = MOV.center(GIZMO.at === 'center' ? withKids(set) : set);
+    if (byLast) { const p = objPivot(sel); c = [p.x, p.y, p.z]; }
     if (D3) c = [c[0], c[1], c[2] + 1.5];
   }
   let q0 = toScr(c);
@@ -6123,6 +6297,7 @@ function freePlane() {
   return Math.abs(f[1]) > Math.abs(f[0]) ? { id: 'pxz', axisKey: 'xz', n: [0, 1, 0] } : { id: 'pyz', axisKey: 'yz', n: [1, 0, 0] };
 }
 
+function setHandles(at_) { GIZMO.at = at_; draw(1); }
 function startAxisLockedDrag(axis, ptrEv, modal = true) {
   const f = gizmoFrame(gizTarget());
   if (!f) return;
@@ -7247,7 +7422,8 @@ function refreshMouse() {
 }
 
 /* Which camera move a mouse button starts: Blender's middle button, Cinema 4D's and Maya's Alt keys, Photoshop's Space. */
-const mouseNav = (e) => KEYS.find(comboOf(e, 'Mouse' + e.button, space), 'mouse')?.id.slice(6) || null;
+const mouseAct = (e) => KEYS.find(comboOf(e, 'Mouse' + e.button, space), 'mouse')?.id.slice(6) || null;
+const mouseNav = (e) => { const k = mouseAct(e); return k === 'copy' ? null : k; };
 function navMode(e) {
   // With nothing but Shift or Ctrl the left button also means things to the tools; down() decides that.
   return e.button === 0 && !space && !e.altKey ? null : mouseNav(e);
@@ -7742,7 +7918,7 @@ const PS_ZONES = [
     { id: 'vfx', key: '', items: ['vfx_rain', 'vfx_snow', 'vfx_lightning', 'vfx_storm', 'vfx_tornado'] },
   ],
   [
-    { id: 'combat', key: 'K', items: ['spawn', 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad'] },
+    { id: 'combat', key: 'K', items: ['spawn', ...Object.keys(SPAWN_TINT), 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad'] },
     { id: 'traps', key: 'T', items: ['rtrap', 'rtrap_brush', 'mine', 'flame', 'crusher', 'hazard', 'saw', 'laser', 'thorns', 'cata'] },
     { id: 'secrets', key: 'U', items: ['easter', 'secretwall', 'switch'] },
     { id: 'prizes', key: 'I', items: ['start', 'finish', 'blue', 'orange', 'box', 'turbo'] },
@@ -8510,7 +8686,7 @@ function analyzeArena() {
   for (const i of doc.items) {
     if (i.tag) tags.add(i.tag);
     if (i.destructible) counts.destructibles++;
-    if (i.t === 'spawn') counts.spawns++;
+    if (i.t === 'spawn' || SPAWN_TINT[i.t]) counts.spawns++;
     else if (i.t === 'weapon') counts.weapons++;
     else if (i.t === 'heal') counts.heals++;
     else if (i.t === 'shield') counts.shields++;
@@ -8884,6 +9060,7 @@ function showRightTab(tab) {
 
 const itemLabel = (it) => it.title || (it.t === 'note' && it.text) || (it.t === 'portal' ? `${tname('portal')} ${it.pair || 'A'}` : tname(it.t));
 
+const lockMark = (o) => (o.lock ? '🔒 ' : '');
 function buildOutliner() {
   const L = t(), host = $('outliner');
   const q = outlinerQuery.trim().toLowerCase();
@@ -8900,9 +9077,9 @@ function buildOutliner() {
     const isParent = !!l?.length || (!s.r && o.t === 'group');
     const x = { open, key: keyOf(s), off: !!o.hide, isParent, childCount: l ? l.length : 0 };
     return (s.r
-      ? row(`data-road="${o.id}"`, isSel(o) && !sel?.f, `<span class="road-dot" style="background:${roadColor(o)}"></span>`, o.name, isPool(o) ? `#${o.id}` : m0(geo(o).L3), depth, x) +
+      ? row(`data-road="${o.id}"`, isSel(o) && !sel?.f, `<span class="road-dot" style="background:${roadColor(o)}"></span>`, o.name, lockMark(o) + (isPool(o) ? `#${o.id}` : m0(geo(o).L3)), depth, x) +
         (sel?.r === o && !multi() ? o.feats.map((f) => row(`data-feat="${f.id}"`, cur === f, toolIconHtml(f.t), tname(f.t), m0(f.a), depth + 1)).join('') : '')
-      : row(`data-item="${o.id}"`, isSel(o), toolIconHtml(o.t), itemLabel(o), `#${o.id}`, depth, x)) + (open ? l.map((k) => line_(k, depth + 1)).join('') : '');
+      : row(`data-item="${o.id}"`, isSel(o), toolIconHtml(o.t), itemLabel(o), lockMark(o) + `#${o.id}`, depth, x)) + (open ? l.map((k) => line_(k, depth + 1)).join('') : '');
   };
   const deepSel = (l) => l.some((s) => isSel(objOf(s)) || (kids.has(objOf(s).id) && deepSel(kids.get(objOf(s).id))));
 
@@ -9004,7 +9181,14 @@ function pickFromOutliner(e) {
 const olDrag = { key: null, y: 0, x: 0, on: false, over: null, just: false };
 function wireOutlinerDrag() {
   const host = $('outliner');
-  const mark = (el) => { if (olDrag.over === el) return; olDrag.over?.classList.remove('drop'); olDrag.over = el; el?.classList.add('drop'); };
+  // side: 0 onto the row, -1 between it and the one above, 1 between it and the one below.
+  const mark = (el, side = 0) => {
+    if (olDrag.over === el && olDrag.side === side) return;
+    if (olDrag.over) { olDrag.over.classList.remove('drop'); olDrag.over.style.boxShadow = ''; }
+    olDrag.over = el; olDrag.side = side;
+    if (!el) return;
+    if (side) el.style.boxShadow = `inset 0 ${side < 0 ? 2 : -2}px 0 #f1f2f4`; else el.classList.add('drop');
+  };
   host.addEventListener('pointerdown', (e) => {
     olDrag.just = false;
     const b = e.target.closest('.ol-row');
@@ -9015,18 +9199,20 @@ function wireOutlinerDrag() {
     if (olDrag.key == null) return;
     if (!olDrag.on) { if (hyp(e.clientX - olDrag.x, e.clientY - olDrag.y) < 6) return; olDrag.on = true; host.setPointerCapture(e.pointerId); host.classList.add('dragging'); }
     const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.ol-row, .ol-group, #outliner');
-    mark(el && host.contains(el) && !el.dataset.feat ? el : null);
+    const box = el?.getBoundingClientRect(), v = box && (e.clientY - box.top) / box.height;
+    mark(el && host.contains(el) && !el.dataset.feat ? el : null, el?.dataset.item || el?.dataset.road ? (v < 0.27 ? -1 : v > 0.73 ? 1 : 0) : 0);
     const r = host.getBoundingClientRect();
     if (e.clientY < r.top + 18) host.scrollTop -= 8; else if (e.clientY > r.bottom - 18) host.scrollTop += 8;
   });
   const stop = (e) => {
-    const { key, on, over } = olDrag;
+    const { key, on, over, side } = olDrag;
     mark(null); host.classList.remove('dragging'); olDrag.key = null; olDrag.on = false;
     if (!on) return;
     olDrag.just = true; setTimeout(() => { olDrag.just = false; }, 60);
     if (e.type !== 'pointerup' || !over) return;
     const me = anyObj(key), list = isSel(objOf(me)) ? chosen() : [me];
     if (over.dataset.grp) { for (const s of list) { objOf(s).grp = +over.dataset.grp; delete objOf(s).par; } commit(); }
+    else if (side && (over.dataset.item || over.dataset.road)) placeBeside(list, anyObj(+(over.dataset.item || over.dataset.road)), side > 0);
     else if (over.dataset.item || over.dataset.road) setParent(list, anyObj(+(over.dataset.item || over.dataset.road)));
     else if (list.some((s) => objOf(s).par || objOf(s).grp)) { for (const s of list) { delete objOf(s).grp; delete objOf(s).par; } commit(); }
   };
@@ -9172,7 +9358,7 @@ function wireRightDock() {
 }
 
 function remove() {
-  if (!sel) return;
+  if (!sel || (!sel.f && stuck())) return;
   if (sel.f) { raise(sel.r, sel.f, -1); sel.r.feats = sel.r.feats.filter((f) => f !== sel.f); sel = { r: sel.r }; commit(); return; }
   const gone = new Set(chosen().map(objOf)), ids = new Set([...gone].filter((o) => doc.roads.includes(o)).map((r) => r.id));
   doc.items = doc.items.filter((i) => !gone.has(i) && !(i.r && ids.has(i.r)));
@@ -9185,6 +9371,10 @@ function remove() {
 /** Copies of objects, with new ids; what belonged together among them still does. */
 function cloneObjs(list, names = null) {
   const copies = list.map((s) => (s.r ? { r: JSON.parse(JSON.stringify(s.r)) } : { it: JSON.parse(JSON.stringify(s.it)) })), id = new Map(), g = new Map();
+  // A mountain is shaped by its number and place: the copy remembers those of the first one.
+  for (const s of copies) if (s.it?.t === 'mount') s.it.seed ??= mountSeed(s.it);
+  const fam = new Map(), again = (v) => { if (!fam.has(v)) fam.set(v, nid()); return fam.get(v); };
+  for (const s of copies) { delete objOf(s).lock; for (const k of ['fam', 'lane']) if (s.r?.[k]) s.r[k] = again(s.r[k]); }
   for (const s of copies) { const o = objOf(s), old = o.id; o.id = nid(); if (s.r) { id.set(old, o.id); for (const f of o.feats) f.id = nid(); } else id.set('i' + old, o.id); }
   for (const s of copies) {
     const o = objOf(s);
@@ -9210,6 +9400,32 @@ function addObjs(copies, n) {
 }
 const shiftObjs = (l, dx, dy) => { const h = MOV.begin(l); MOV.apply(h, { dx, dy }); };
 
+/** Pressed with the copy key held: a copy is pulled away and what was there stays. */
+function copyDrag(e) {
+  if (tool !== 'sel' || OPS.S.ed || PL || parPick || mouseAct(e) !== 'copy') return false;
+  const m = (mouse = ms(e));
+  let gh = hitGizmo(e.offsetX, e.offsetY);
+  if (gh?.frame.pts) gh = null;
+  const h = gh ? null : hitObj(m);
+  if (!gh && !h) return true;
+  if (h && !isSel(objOf(h))) choose(h); else clearPointSel();
+  const l = chosen();
+  if (!l.length) return true;
+  const back = [l.map(keyOf), sel], copies = cloneObjs(withKids(l)), at_ = h ? l.findIndex((s) => objOf(s) === objOf(h)) : 0;
+  addObjs(copies, l.length);
+  if (gh) { gh = hitGizmo(e.offsetX, e.offsetY); if (gh) startGizmoDrag(gh, e); } else pressObj(copies[Math.max(at_, 0)], e, m);
+  if (!act) { dropCopies(copies, back); return true; }
+  act.copy = [copies, back];
+  draw(1);
+  return true;
+}
+/** The copy was not pulled anywhere: as if nothing had happened. */
+function dropCopies(copies, [keys, last_]) {
+  const gone = new Set(copies.map(objOf));
+  doc.roads = doc.roads.filter((o) => !gone.has(o)); doc.items = doc.items.filter((o) => !gone.has(o));
+  tidyGroups();
+  setSelection(keys, last_); panel(); draw();
+}
 function duplicateSelected() {
   const l = chosen();
   if (!l.length) return;
@@ -9223,7 +9439,7 @@ function duplicateSelected() {
 
 function rotateSelected(deg = 45) {
   const l = chosen();
-  if (!l.length) return;
+  if (!l.length || stuck()) return;
   if (l.length === 1 && l[0].it && withKids(l).length === 1) { l[0].it.rot = mod((l[0].it.rot || 0) + deg, 360); commit(); return; }
   KID = null;
   const h = MOV.begin(l);
@@ -10359,6 +10575,68 @@ const MCP_OPS = {
     return result;
   },
 
+  track_edit_road(args, client) {
+    const what = oneOf(args.action, ['merge', 'merge_last', 'unmerge', 'cut', 'cut_lengthwise', 'straighten', 'to_edge', 'sharp', 'round', 'delete_points', 'move'], 'action');
+    const psel = (Array.isArray(args.points) ? args.points : []).map((p, n) => {
+      const r = byId(toNum(p?.road)), i = toNum(p?.i), k = { left: 'l', right: 'r', middle: 'c' }[p?.side ?? 'middle'];
+      if (!r || !r.pts[i] || !k) throw new Error(`points[${n}]: no such place. Give { road: id, i: point index from 0, side: middle/left/right }`);
+      return { r: r.id, i, k };
+    });
+    if (!psel.length) throw new Error('points must name at least one point');
+    if (act) throw new Error('The user is dragging something right now, try again in a moment');
+    const S = OPS.S, was = last, ids = new Set(doc.roads.map((r) => r.id));
+    if (tool !== 'sel') setTool('sel');
+    sel = { r: byId(psel[0].r) }; S.ed = psel[0].r; S.psel = psel; S.one = null; OPS.refreshWelds();
+    $('stat').textContent = '';
+    try {
+      if (what === 'move') {
+        const d = ['dx', 'dy', 'dz'].map((k) => toNum(args[k]) ?? 0), ms_ = OPS.grab(psel, O.soft, O.esoft, false);
+        OPS.moveBy(ms_, ...d);
+        OPS.settle(ms_.map((m) => m.r)); RTL.allBridges(); commit();
+      } else if (what === 'merge' || what === 'merge_last') OPS.merge(what === 'merge_last');
+      else if (what === 'unmerge') OPS.unmerge();
+      else if (what === 'cut') OPS.cutRoad();
+      else if (what === 'cut_lengthwise') XTR.lineCut();
+      else if (what === 'straighten') XTR.straightSel();
+      else if (what === 'to_edge') { if (!XTR.mergeEdge()) tell('opNoEdge'); }
+      else if (what === 'sharp') RTL.sharp();
+      else if (what === 'round') { if (toNum(args.radius) !== null) O.rr = clamp(toNum(args.radius), 3, 200); RTL.roundSel(true); }
+      else OPS.delPts();
+    } finally { S.ed = 0; S.psel = []; S.one = null; options(); panel(); draw(); }
+    const changed = last !== was, message = $('stat').textContent;
+    if (changed) toast('info', t().statMcpAction(client, t().mcpOps.editRoad));
+    return { ok: changed, changed, message, newRoads: doc.roads.filter((r) => !ids.has(r.id)).map((r) => ({ id: r.id, name: r.name, points: r.pts.length })), roads: psel.map((p) => p.r).filter((id, i, a) => a.indexOf(id) === i && byId(id)).map((id) => ({ id, points: byId(id).pts.length })) };
+  },
+
+  track_arrange_objects(args, client) {
+    const what = oneOf(args.action, ['duplicate', 'move', 'group', 'ungroup', 'parent', 'unparent', 'lock', 'unlock', 'hide', 'show', 'ground_on', 'ground_off'], 'action');
+    const l = [...idSet(args.ids)].map(anyObj).filter(Boolean);
+    if (!l.length) throw new Error('ids must name existing roads or objects. Read ids with track_get_doc.');
+    if (act) throw new Error('The user is dragging something right now, try again in a moment');
+    const dx = toNum(args.dx) ?? 0, dy = toNum(args.dy) ?? 0, dz = toNum(args.dz) ?? 0;
+    if (OPS.S.ed) editMode(false);
+    clearPointSel(); KID = null;
+    let ids = l.map((s) => objOf(s).id);
+    if (what === 'duplicate' || what === 'move') {
+      let set = l;
+      if (what === 'duplicate') { const copies = cloneObjs(withKids(l)); addObjs(copies, l.length); set = copies.slice(0, l.length); ids = set.map((s) => objOf(s).id); }
+      else setSelection(l.map(keyOf), l.at(-1));
+      KID = null;
+      const h = MOV.begin(set); MOV.apply(h, { dx, dy, dz, deg: toNum(args.rotate) ?? 0 }); MOV.end(h);
+    } else if (what === 'parent') {
+      const p = anyObj(toNum(args.parent_id)); if (!p) throw new Error('parent_id must be the ID of an existing object');
+      setParent(l, p);
+    } else if (what === 'unparent') clearParent(l);
+    else if (what === 'group') { if (l.length < 2) throw new Error('A group needs at least two objects'); const g = newGroup(args.name ? String(args.name) : ''); for (const s of l) objOf(s).grp = g; commit(); }
+    else if (what === 'ungroup') { for (const s of l) delete objOf(s).grp; commit(); }
+    else if (what === 'lock' || what === 'unlock') lockObjs(l, what === 'lock');
+    else if (what === 'hide' || what === 'show') showObjs(l, what === 'show');
+    else { for (const s of l.filter(canGround)) { const o = objOf(s), on = what === 'ground_on'; if (s.r) { if (on) delete o.air; else o.air = true; } else if (on) o.gnd = true; else delete o.gnd; } commit(); }
+    panel(); draw();
+    toast('info', t().statMcpAction(client, t().mcpOps.updated(l.length)));
+    return { ok: true, action: what, ids };
+  },
+
   track_history(args, client) {
     const action = oneOf(args.action || 'undo', ['undo', 'redo'], 'action');
     const steps = clamp(Math.round(toNum(args.steps) ?? 1), 1, 60);
@@ -10533,6 +10811,17 @@ function pasteClip() {
   if (tool !== 'sel') { tool = 'sel'; refreshTools(); }
   commit();
 }
+/** Pasted right under the chosen object. */
+function pasteAsChild() {
+  const s = !multi() && keyOf(sel) ? sel : null;
+  if (!clip) return;
+  if (!s) { tell('opOneParent'); return; }
+  const p = objOf(s), had = new Set(allObjs().map(objOf));
+  pasteClip();
+  for (const q of chosen()) if (!had.has(objOf(q))) { objOf(q).par = p.id; delete objOf(q).grp; }
+  outlinerShut.delete(p.id);
+  commit(); panel(); draw();
+}
 function deselect() {
   clearPointSel();
   sel = null;
@@ -10575,9 +10864,29 @@ function menuItems(id) {
     '-',
     { label: L.parMenu, key: keyT('edit.parent'), off: !it, run: parentChosen },
     { label: L.parFree, key: keyT('edit.unparent'), off: !chosen().some((s) => objOf(s).par), run: () => clearParent(chosen()) },
+    { label: L.treeMenu, sub: [
+      { label: L.menuRename, key: keyT('edit.rename'), off: !it, run: renameChosen },
+      { label: L.treeChild, key: keyT('edit.child'), off: !it || !!multi(), run: emptyChild },
+      { label: L.treePaste, key: keyT('edit.pasteChild'), off: !clip || !it || !!multi(), run: pasteAsChild },
+      { label: L.treeDefault, note: doc.dpar ? nameOf(objOf(anyObj(doc.dpar)) || {}) : '', key: keyT('edit.dpar'), on: !!doc.dpar && (!it || objOf(sel).id === doc.dpar), off: !doc.dpar && (!it || !!multi()), run: defaultParent },
+      '-',
+      { label: L.treeFirst, key: keyT('edit.first'), off: !it, run: () => placeAtEnd(true) },
+      { label: L.treeLast, key: keyT('edit.last'), off: !it, run: () => placeAtEnd(false) },
+      { label: L.treeSort, key: keyT('edit.sort'), off: !doc.roads.length && !doc.items.length, run: sortIntoGroups },
+    ] },
+    { label: L.ptsMenu, off: !activePointSels().length, sub: [
+      { label: L.keyNames.pts_straight, key: keyT('points.straight'), off: !XTR.pair(), run: () => roadWork('straight') },
+      { label: L.keyNames.pts_line, key: keyT('points.line'), off: OPS.S.psel.filter((q) => q.k === 'c').length < 2, run: () => roadWork('line') },
+      { label: L.keyNames.pts_edge, off: !OPS.S.psel.some(OPS.isEnd), run: () => roadWork('edge') },
+    ] },
     '-',
     { label: L.hideSel, key: keyT('edit.hide'), off: !it, run: () => toggleShown(chosen()) },
     { label: L.showAll, key: keyT('edit.showAll'), off: !allObjs().some((s) => objOf(s).hide), run: () => showObjs(allObjs(), true) },
+    { label: L.lockSel, key: keyT('edit.lock'), on: it && chosen().every((s) => objOf(s).lock), off: !it, run: toggleLock },
+    { label: L.unlockAll, key: keyT('edit.unlockAll'), off: !allObjs().some((s) => objOf(s).lock), run: () => lockObjs(allObjs(), false) },
+    '-',
+    { label: L.gndMenu, key: keyT('edit.ground'), on: chosen().some(canGround) && chosen().filter(canGround).every((s) => !groundStays(objOf(s))), off: !chosen().some(canGround), run: toggleGround },
+    { label: L.handlesMenu, sub: Object.keys(L.handlesAt).map((k) => ({ label: L.handlesAt[k], on: GIZMO.at === k, run: () => setHandles(k) })) },
     '-',
     { label: L.menuSelectAll, key: keyT('edit.all'), off: !doc.roads.length && !doc.items.length, run: selectAll },
     { label: L.menuDeselect, key: 'Esc', off: !sel, run: deselect },
@@ -11160,14 +11469,24 @@ $('note-input').addEventListener('keydown', (e) => {
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  openTrackFile(f);
+};
+async function openTrackFile(f) {
   try {
     const d = JSON.parse(await f.text());
     if (!Array.isArray(d.roads) || !Array.isArray(d.items)) throw 0;
-    d.roads.forEach((r) => { if (!KIND_COLOR[r.kind] || r.pts.length < 2) throw 0; r.feats = (r.feats || []).filter((x) => FEAT[x.t]); });
-    d.items = d.items.filter((i) => IT[i.t]);
-    PROJ.open(d, { clean: true }); toast('ok', t().statOpened(f.name));
+    PROJ.open(normalizeDoc(d, { kinds: KIND_COLOR, feats: FEAT, items: IT, strict: true }).doc, { clean: true }); toast('ok', t().statOpened(f.name));
   } catch { toast('err', t().errInvalidTrack, 4500); }
-};
+}
+// A map can also be dropped into the window. The desktop shell hands over paths, a browser the files themselves.
+listen('tauri://drag-drop', async (ev) => { for (const p of ev.payload?.paths || []) if (/\.json$/i.test(p)) await openTrackByPath(p); });
+window.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', async (e) => {
+  const l = [...(e.dataTransfer?.files || [])];
+  if (!l.length) return;
+  e.preventDefault();
+  for (const f of l) if (/\.json$/i.test(f.name)) await openTrackFile(f);
+});
 
 /* ---- Everything that can be called with a key. The settings window lists it and lets the person change it. ---- */
 const ACTIONS = [];
@@ -11178,6 +11497,7 @@ const ACTIONS = [];
     ['mouse.orbit', ['Shift+Mouse0', 'Mouse1', 'Mouse2', 'Alt+Mouse0'], own('orbit')],
     ['mouse.pan', ['Space+Mouse0', 'Shift+Mouse1', 'Alt+Mouse1', 'Shift+Mouse2'], own('pan')],
     ['mouse.zoom', ['Ctrl+Mouse1', 'Ctrl+Mouse2', 'Alt+Mouse2', 'Ctrl+Space+Mouse0'], own('zoom')],
+    ['mouse.copy', ['Ctrl+Alt+Mouse0'], own('copyDrag')],
   ]);
   add('view', 'main', [
     ['view.fit', ['Digit0', 'Home'], 'menuFit', () => fitView()],
@@ -11223,6 +11543,16 @@ const ACTIONS = [];
     ['edit.unparent', ['Ctrl+Shift+KeyP'], 'parFree', () => clearParent(chosen())],
     ['edit.hide', ['Ctrl+KeyH'], 'hideSel', () => toggleShown(chosen())],
     ['edit.showAll', ['Ctrl+Shift+KeyH'], 'showAll', () => showObjs(allObjs(), true)],
+    ['edit.rename', ['F2'], 'menuRename', () => renameChosen(), once],
+    ['edit.lock', ['Ctrl+KeyL'], 'lockSel', () => toggleLock(), once],
+    ['edit.unlockAll', ['Ctrl+Shift+KeyL'], 'unlockAll', () => lockObjs(allObjs(), false), once],
+    ['edit.child', ['Alt+Shift+KeyN'], 'treeChild', () => emptyChild(), once],
+    ['edit.pasteChild', ['Ctrl+Shift+KeyV'], 'treePaste', () => pasteAsChild(), once],
+    ['edit.dpar', [], 'treeDefault', () => defaultParent(), once],
+    ['edit.first', [], 'treeFirst', () => placeAtEnd(true), once],
+    ['edit.last', [], 'treeLast', () => placeAtEnd(false), once],
+    ['edit.sort', [], 'treeSort', () => sortIntoGroups(), once],
+    ['edit.ground', [], 'gndMenu', () => toggleGround(), once],
     ['edit.points', ['Tab'], own('points'), () => { if (tool === 'sel' && sel?.r) editMode(true); else toggleAllPanels(); }, { map: true, once: true }],
     ['edit.grab', ['KeyG'], own('grab'), () => grabKey()],
     ['edit.turn45', ['KeyR'], own('turn45'), () => keyOf(sel) && rotateSelected(45)],
@@ -11250,7 +11580,7 @@ const ACTIONS = [];
   ]);
   const DIGIT = { sel: 'Digit1', pen: 'Digit2', arena: 'Digit3', mount: 'Digit4', bldg: 'Digit5', rtrap: 'Digit6', easter: 'Digit7', cam_pin: 'KeyC' };
   add('tools', 'main', ['sel', ...PS_SLOTS.flatMap((s) => s.items)].map((id) => ['tool.' + id, DIGIT[id] ? [DIGIT[id]] : [], () => tname(id), () => setTool(id)]));
-  add('points', 'points', [['done', ['Tab']], ['merge', ['KeyM']], ['unmerge', ['KeyU']], ['cut', ['KeyC']], ['del', ['Delete', 'Backspace']]].map(([k, d]) => ['points.' + k, d, own('pts_' + k), null]));
+  add('points', 'points', [['done', ['Tab']], ['merge', ['KeyM']], ['unmerge', ['KeyU']], ['cut', ['KeyC']], ['line', ['Shift+KeyC']], ['straight', []], ['del', ['Delete', 'Backspace']]].map(([k, d]) => ['points.' + k, d, own('pts_' + k), null]));
   add('fly', 'fly', [['fwd', 'KeyW'], ['back', 'KeyS'], ['left', 'KeyA'], ['right', 'KeyD'], ['up', 'KeyE'], ['down', 'KeyQ']].map(([k, d]) => ['fly.' + k, [d], own('fly_' + k), null]));
 }
 const KEYS_KEY = 'threadeditor_keys';
@@ -11282,7 +11612,7 @@ function grabKey() {
 let nudged = false;
 function nudge(code, d) {
   const l = chosen();
-  if (!l.length || act) return false;
+  if (!l.length || act || stuck()) return false;
   const dir = { ArrowRight: 0, ArrowUp: 1, ArrowLeft: 2, ArrowDown: 3 }[code];
   const quarter = D3 ? Math.round((yaw + Math.PI / 2) / (Math.PI / 2)) : 0;
   const a = ((dir + quarter) * Math.PI) / 2, dx = Math.round(Math.cos(a)) * d, dy = Math.round(Math.sin(a)) * d;
@@ -11312,7 +11642,7 @@ function editKey(e) {
   if (!OPS.S.ed || act) return false;
   const arrow = { ArrowUp: 1, ArrowDown: -1 }[e.code];
   if (arrow) return nudgePts(arrow * (e.shiftKey ? 1 : 0.1));
-  const what = KEYS.find(e.code, 'points');
+  const what = KEYS.find(comboOf(e), 'points') || KEYS.find(e.code, 'points');
   if (!what) return false;
   editDo(what.id.slice(7), e.shiftKey);
   return true;
@@ -11538,7 +11868,7 @@ async function init() {
     get doc() { return doc; },
     routes, geo, at, view: () => view, sx, sy, proj, set3, pose: getPose, look: setPose, paint: () => paintAll(), QV, setQuad, enterView, viewName, viewItems, LENS, KEYS, SETT, PROJ, steer, cameraToView, deleteCamera, cameraViewPose, lensZ, flyToCamera, cam, pick3, moving: () => !!(camAnimRaf || NAV.zRaf || NAV.raf),
     get d3() { return D3; }, build3, get sel() { return sel; },
-    setParent, clearParent, wrapInParent, activePointSel, activePointSels, selectRoadPoint, setRoadPoints, clearPointSel, setPointSweepMode, withKids, showObjs, anyObj, drawn: DRAWN, LIQ, isPool, roadColor, OPS, RTL, JNT, STR, MOV, SEL, multi, choose, chosen, isSel, wholeGroup, groupChosen, ungroupChosen, gizmoFrame, gizTarget, gizmoHandles, GIZMO, O, P, editMode, setTool, get tool() { return tool; }, setSel: (v) => { sel = v; panel(); draw(); }, load, commit, undo, redo, groundAt, rockAbove, surf, mesh: () => { landOld = true; build3(); return [LAST_LAND_BUF, LAST_BODY_BUF]; }, get plan() { return PL; },
+    setParent, clearParent, wrapInParent, activePointSel, activePointSels, selectRoadPoint, setRoadPoints, clearPointSel, setPointSweepMode, withKids, showObjs, anyObj, drawn: DRAWN, LIQ, isPool, roadColor, OPS, RTL, JNT, XTR, MCP_OPS, STR, MOV, SEL, multi, choose, chosen, isSel, wholeGroup, groupChosen, ungroupChosen, gizmoFrame, gizTarget, gizmoHandles, GIZMO, O, P, editMode, setTool, get tool() { return tool; }, setSel: (v) => { sel = v; panel(); draw(); }, load, commit, undo, redo, groundAt, rockAbove, surf, mesh: () => { landOld = true; build3(); return [LAST_LAND_BUF, LAST_BODY_BUF]; }, get plan() { return PL; },
     setLang: (l) => applyLanguage(l, true),
     loadPreset: (p) => swap(buildPreset(p, currentLang), false),
   };

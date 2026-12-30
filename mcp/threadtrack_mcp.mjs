@@ -87,7 +87,7 @@ function callBridge(op, args = {}, timeoutMs = 45000) {
   });
 }
 
-const ITEM_TYPE = { type: 'string', description: 'Item type key (e.g. mount, bldg, arena, spawn, weapon, heal, rtrap, easter, secretwall, switch, portal, jpad).' };
+const ITEM_TYPE = { type: 'string', description: 'Item type key (e.g. mount, bldg, arena, spawn, sprace / sparena / spworld / spchal for the spawns of a race, a battle arena, the open world and a challenge, weapon, heal, rtrap, easter, secretwall, switch, portal, jpad).' };
 const ITEM_FIELDS = {
   x: { type: 'number' },
   y: { type: 'number' },
@@ -254,6 +254,41 @@ const TOOLS = [
         },
       },
       required: ['items'],
+    },
+  },
+  {
+    name: 'track_edit_road',
+    description:
+      'Work on the points of existing roads. merge: chosen points become one (road ends are joined, one end alone goes onto the edge of a road within 7 m), merge_last: at the last point given, unmerge, cut: the road is cut at the points, cut_lengthwise: between two middle points the road becomes two halves side by side, straighten: the stretch between two middle points becomes straight, to_edge: the end goes onto the edge beside it, sharp, round (radius), delete_points, move (dx, dy, dz; neighbours follow softly). ok false means nothing changed, message says why. Point indexes can change after every call: read the document again.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['merge', 'merge_last', 'unmerge', 'cut', 'cut_lengthwise', 'straighten', 'to_edge', 'sharp', 'round', 'delete_points', 'move'] },
+        points: {
+          type: 'array',
+          description: 'The points: road ID, index in pts (from 0) and which part of it.',
+          items: { type: 'object', properties: { road: { type: 'number' }, i: { type: 'number' }, side: { type: 'string', enum: ['middle', 'left', 'right'], description: 'Default middle.' } }, required: ['road', 'i'] },
+        },
+        dx: { type: 'number' }, dy: { type: 'number' }, dz: { type: 'number' },
+        radius: { type: 'number', description: 'For round: radius in meters (3 to 200).' },
+      },
+      required: ['action', 'points'],
+    },
+  },
+  {
+    name: 'track_arrange_objects',
+    description:
+      'Duplicate, move, group, parent, lock, hide roads and objects by ID. duplicate and move take dx, dy, dz (meters) and rotate (degrees); children come along. ground_on: the ground comes up with a lifted object, ground_off: it hangs in the air.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['duplicate', 'move', 'group', 'ungroup', 'parent', 'unparent', 'lock', 'unlock', 'hide', 'show', 'ground_on', 'ground_off'] },
+        ids: { type: 'array', items: { type: 'number' }, description: 'IDs of roads and objects.' },
+        dx: { type: 'number' }, dy: { type: 'number' }, dz: { type: 'number' }, rotate: { type: 'number' },
+        parent_id: { type: 'number', description: 'For parent: what they hang on.' },
+        name: { type: 'string', description: 'For group: its name.' },
+      },
+      required: ['action', 'ids'],
     },
   },
   {

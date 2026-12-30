@@ -23,6 +23,70 @@ export function createJoints(C) {
   const edgeP = (r, j, k) => { const g = geo(r), e = C.lean(r, g.S[j], g.W[j]); return k === 'l' ? [g.LX[j], g.LY[j], g.Z[j] + e[0]] : [g.RX[j], g.RY[j], g.Z[j] + e[1]]; };
   const jointHas = (j, x, y) => { for (let i = 1; i < j.rows.length; i++) { const a = j.rows[i - 1], b = j.rows[i]; if (inTri(x, y, a[0], a[1], b[1]) || inTri(x, y, a[0], b[1], b[0])) return true; } return false; };
 
+  /** The nearest place on the outer edge of a road or a plaza, not further than max: { d, p, k: side, u: place along it }. */
+  function edgeAt(b, x, y, max) {
+    const g = geo(b), q = g.box;
+    if (x < q[0] - max || y < q[1] - max || x > q[2] + max || y > q[3] + max) return null;
+    let o = null;
+    for (const k of C.sides(b)) {
+      if (k === 'c') continue;
+      const EX = k === 'l' ? g.LX : g.RX, EY = k === 'l' ? g.LY : g.RY;
+      for (let n = 0; n < g.N - 1; n++) {
+        const dx = EX[n + 1] - EX[n], dy = EY[n + 1] - EY[n], t = clamp(((x - EX[n]) * dx + (y - EY[n]) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = hyp(x - EX[n] - dx * t, y - EY[n] - dy * t);
+        if (d <= max && (!o || d < o.d)) o = { d, k, n, t };
+      }
+    }
+    return o && { d: o.d, p: mix3(edgeP(b, o.n, o.k), edgeP(b, o.n + 1, o.k), o.t), k: o.k, u: o.n + o.t };
+  }
+  /** The edge from one place to another with every bend of it; round a ring the shorter way. */
+  function edgeWay(b, k, u, v) {
+    const top = geo(b).N - 1;
+    let d = v - u;
+    if (b.closed && Math.abs(d) > top / 2) d -= top * Math.sign(d);
+    const at_ = (w) => { w = b.closed ? mod(w, top) : clamp(w, 0, top); const n = Math.min(Math.floor(w), top - 1); return mix3(edgeP(b, n, k), edgeP(b, n + 1, k), w - n); };
+    const o = [at_(u)], s = d >= 0 ? 1 : -1;
+    for (let w = s > 0 ? Math.floor(u) + 1 : Math.ceil(u) - 1; (w - u) * s < Math.abs(d) - 1e-6; w += s) o.push(at_(w));
+    o.push(at_(u + d));
+    return o;
+  }
+  /** How near both corners of an end have to be to the edge of the other road to hang on it. */
+  const HOLD = 1.5;
+  /** An end whose two corners stand on the edge of b takes the shape of that edge: what is open between them is paved. Null when it does not stand there. */
+  function seal(a, e, b, c, body) {
+    const j = e ? geo(a).N - 1 : 0, l = edgeP(a, j, 'l'), r = edgeP(a, j, 'r');
+    const far = (p, max) => { const q = edgeAt(b, p[0], p[1], max); return q && Math.abs(q.p[2] - p[2]) < 2.5 ? q : null; };
+    const el = far(l, HOLD), er = el && far(r, HOLD);
+    if (!er) return null;
+    const w = hyp(l[0] - r[0], l[1] - r[1]), m = mix3(l, r, 0.5);
+    // The end as it is drawn: straight, or out to the middle point when that one stands further out.
+    const out = (c[0] - m[0]) * body[0] + (c[1] - m[1]) * body[1] < -0.02, n = clamp(Math.ceil(w / 1.5), 8, 48);
+    const way = el.k === er.k ? edgeWay(b, el.k, el.u, er.u) : [], cum = [0];
+    for (let i = 1; i < way.length; i++) cum.push(cum[i - 1] + hyp(way[i][0] - way[i - 1][0], way[i][1] - way[i - 1][1]));
+    const len = cum.at(-1), good = way.length > 1 && len > 0.5 && len < w * 3;
+    let ts = Array.from({ length: n + 1 }, (_, i) => i / n);
+    // Every bend of the edge has a row of its own.
+    if (good) ts = [...ts, ...cum.map((v) => v / len)].sort((p, q) => p - q).filter((v, i, o) => !i || v - o[i - 1] > 1e-4);
+    const along = (t) => { const v = t * len; let i = 0; while (i + 2 < cum.length && cum[i + 1] < v) i++; return mix3(way[i], way[i + 1], clamp((v - cum[i]) / Math.max(cum[i + 1] - cum[i], 1e-9), 0, 1)); };
+    const rows = [], lid = [];
+    let open = 0, over = 0;
+    for (const t of ts) {
+      const p = !out ? mix3(l, r, t) : t < 0.5 ? mix3(l, c, t * 2) : mix3(c, r, t * 2 - 1), on = near(b, p[0], p[1], 60);
+      let q = p, v = far(p, Math.max(w * 0.6, HOLD));
+      if (!(on && on.d < on.w / 2) && !inside(b, p[0], p[1])) {
+        if (good) { q = along(t); open = Math.max(open, v ? v.d : w); } else { if (!v) return null; q = v.p; open = Math.max(open, v.d); }
+        lid.push([q, q]);
+      } else { lid.push([p, good ? along(t) : v ? v.p : p]); if (v) over = Math.max(over, v.d); }
+      // A little under both, so that no line of light is left.
+      const k = at(b, nr(b, q[0], q[1]).s), d = hyp(k.x - q[0], k.y - q[1]) || 1, s = q === p ? 0 : Math.min(0.3, d / 2);
+      rows.push([[p[0] + body[0] * 0.3, p[1] + body[1] * 0.3, p[2]], [q[0] + ((k.x - q[0]) / d) * s, q[1] + ((k.y - q[1]) / d) * s, q[2]]]);
+    }
+    const o = [];
+    if (open > 0.03) o.push({ a: a.id, b: b.id, rows, q: null, hid: [], sew: true, m: '', s: null });
+    // Where the end runs over the edge, the other road covers it, so that the two do not lie in one plane.
+    if (over > 0.05) o.push({ a: b.id, b: a.id, rows: lid, q: null, hid: [], sew: true, m: '', s: null });
+    return o;
+  }
+
   /** One end of road a beside road b: the strips that close the wedge on both sides. */
   function besideRoad(out, a, e, b, j, c, body) {
     const g = geo(a), gb = geo(b);
@@ -95,7 +159,10 @@ export function createJoints(C) {
         const mine = ws.filter((w) => w.some((p) => p.r === a.id && p.i === i));
         const bi = e ? Math.max(0, j - 2) : Math.min(2, g.N - 1), bl = hyp(g.X[bi] - c[0], g.Y[bi] - c[1]) || 1, body = [(g.X[bi] - c[0]) / bl, (g.Y[bi] - c[1]) / bl];
         for (const b of rs) {
-          if (b === a || isSoft(b)) continue;
+          if (b === a || (a.fam && a.fam === b.fam)) continue;
+          const kiss = mine.some((w) => w.some((p) => p.r === a.id && p.k === 'c') && w.some((p) => p.r === b.id && p.k === 'c' && isEnd(p))), on = kiss ? null : seal(a, e, b, c, body);
+          if (on) { out.push(...on); continue; }
+          if (isSoft(b)) continue;
           const n = near(b, c[0], c[1], 40);
           if (!n) continue;
           const tied = mine.some((w) => w.some((p) => p.r === b.id));
@@ -240,5 +307,5 @@ export function createJoints(C) {
   /** A fence that closes junctions stands between road q at s and somebody who comes from (x, y). */
   const shut = (q, s, from) => q.feats.some((f) => f.t === 'fence' && f.thru && has(q, f, s) && (!from || fSides(q, f).includes(nr(q, from[0], from[1]).side > 0 ? 1 : -1)));
 
-  return { joints, fenceRuns, eraseFence, fenceJoin, fSides, shut, reset, edgeP };
+  return { joints, fenceRuns, eraseFence, fenceJoin, fSides, shut, reset, edgeP, edgeAt };
 }
