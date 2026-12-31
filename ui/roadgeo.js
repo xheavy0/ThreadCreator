@@ -146,15 +146,14 @@ function shapeEnds(r, g) {
   for (const e of [0, 1]) {
     const qe = r['e' + e];
     if (!qe) continue;
-    const i0 = e ? N - 1 : 0, w = W[i0], T = Math.min(qe.round ? w / 2 : w * 0.75, g.L * 0.45);
+    const i0 = e ? N - 1 : 0, w = W[i0], T = Math.min(w * 0.75, g.L * 0.45);
     const a = endDir(g, e), ca = Math.cos(a), sa = Math.sin(a), J = [];
     for (let j = i0; j >= 0 && j < N && Math.abs(S[j] - S[i0]) < T; j += e ? -1 : 1) J.push(j);
     for (const [A, B, d] of [[LX, LY, qe.l], [RX, RY, qe.r]]) {
       const A0 = A.slice(), B0 = B.slice(), wx = ca * d[0] - sa * d[1], wy = sa * d[0] + ca * d[1];
       J.forEach((j, k) => {
-        const t = 1 - k / J.length, f = qe.round ? 1 - Math.cos((t * Math.PI) / 2) : t, kk = qe.round ? Math.sin((t * Math.PI) / 2) : t;
-        const u = idx(g, e ? g.L - T + T * kk : T - T * kk);
-        A[j] = lerpA(A0, u) + wx * f; B[j] = lerpA(B0, u) + wy * f;
+        const t = 1 - k / J.length, u = idx(g, e ? g.L - T + T * t : T - T * t);
+        A[j] = lerpA(A0, u) + wx * t; B[j] = lerpA(B0, u) + wy * t;
       });
     }
   }

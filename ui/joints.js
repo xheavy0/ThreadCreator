@@ -3,7 +3,7 @@
 // The editor hands in its document access through `C`; there is no DOM in here.
 
 import { SUB, ss } from './roadgeo.js';
-import { isFull, isSoft, isWet } from './roadops.js';
+import { isBall, isFull, isSoft, isWet } from './roadops.js';
 
 const mod = (a, n) => ((a % n) + n) % n;
 const hyp = Math.hypot;
@@ -148,8 +148,8 @@ export function createJoints(C) {
   }
 
   function find() {
-    const out = [], ws = C.welds().filter((g) => g.some((p) => p.r !== g[0].r)), rs = doc().roads.filter((r) => !isWet(r) && r.kind !== 'rail');
-    const skip = (id) => { const r = road(id); return !r || isWet(r) || r.kind === 'rail'; };
+    const out = [], ws = C.welds().filter((g) => g.some((p) => p.r !== g[0].r)), rs = doc().roads.filter((r) => !isWet(r) && !isBall(r) && r.kind !== 'rail');
+    const skip = (id) => { const r = road(id); return !r || isWet(r) || isBall(r) || r.kind === 'rail'; };
     const isEnd = (q) => { const r = road(q.r); return !r.closed && (q.i === 0 || q.i === r.pts.length - 1); };
     for (const a of rs) {
       if (a.closed || isSoft(a)) continue;

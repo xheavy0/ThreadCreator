@@ -5,7 +5,7 @@
 // two halves lying side by side share `lane`. Their ends stay on the whole road, between them they move apart.
 
 import { SUB, ss, r4, idx, lerpA } from './roadgeo.js';
-import { isFull, isWet } from './roadops.js';
+import { isBall, isFull, isWet } from './roadops.js';
 
 const mod = (a, n) => ((a % n) + n) % n;
 const hyp = Math.hypot;
@@ -137,7 +137,7 @@ export function createRoadExtra(C, OPS, JNT) {
   /** Corners of the chosen ends go exactly onto the edge beside them. reach: how far they are looked for. */
   function cling(reach) {
     const ends = [], tie = ties();
-    for (const q of S.psel) { const r = road(q.r), e = r ? endOf(r, q.i) : -1; if (e >= 0 && !isWet(r) && !tie.has(`${r.id}/${e}`) && !ends.some((x) => x[0] === r && x[1] === e)) ends.push([r, e]); }
+    for (const q of S.psel) { const r = road(q.r), e = r ? endOf(r, q.i) : -1; if (e >= 0 && !isWet(r) && !isBall(r) && !tie.has(`${r.id}/${e}`) && !ends.some((x) => x[0] === r && x[1] === e)) ends.push([r, e]); }
     let n = 0;
     for (const [r, e] of ends) {
       const mine = new Set(kin(r).map((q) => q.id)), i = e ? r.pts.length - 1 : 0, ws = OPS.welds(), flat = ws.flat();
@@ -145,7 +145,7 @@ export function createRoadExtra(C, OPS, JNT) {
         const c = OPS.ppos(r, i, 'c');
         let best = null;
         for (const b of doc().roads) {
-          if (isWet(b) || b.kind === 'rail' || b.hide || mine.has(b.id) || !JNT.edgeAt(b, c.x, c.y, r.pts[i][3] * 0.6 + reach)) continue;
+          if (isWet(b) || isBall(b) || b.kind === 'rail' || b.hide || mine.has(b.id) || !JNT.edgeAt(b, c.x, c.y, r.pts[i][3] * 0.6 + reach)) continue;
           let sum = 0, bad = false;
           const l = [];
           for (const k of ['l', 'r']) {
@@ -215,7 +215,7 @@ export function createRoadExtra(C, OPS, JNT) {
     if (new Set(mids.map((q) => q.r)).size > 1) { C.tell('opSameRoad'); return false; }
     if (mids.length < 2) { C.tell('opLinePick'); return false; }
     const r = road(mids[0].r);
-    if (isWet(r) || isFull(r) || r.kind === 'rail') { C.tell('opLineRoad'); return false; }
+    if (isWet(r) || isFull(r) || isBall(r) || r.kind === 'rail') { C.tell('opLineRoad'); return false; }
     const u = OPS.runOf(r, 'c', mids), n = r.pts.length, closed = r.closed;
     if (u.full) { C.tell('opLinePick'); return false; }
     if (u.n < 3) { C.tell('opLineNear'); return false; }

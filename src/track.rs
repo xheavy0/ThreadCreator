@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const VALID_KINDS: &[&str] = &[
-    "earth", "wood", "stone", "asphalt", "metal", "sand", "field", "river", "rail",
+    "earth", "wood", "stone", "asphalt", "metal", "sand", "field", "river", "rail", "ball",
 ];
 
 pub const VALID_FEATS: &[&str] = &[
@@ -25,6 +25,8 @@ pub const VALID_ITEMS: &[&str] = &[
     "turbo",
     "ghump",
     "gdip",
+    "turnl",
+    "turnr",
     "note",
     // World, mountains, buildings, water, underground, railway & arena geometry
     "mount",
@@ -291,6 +293,25 @@ mod tests {
         assert_eq!(summary.road_count, 3);
         assert_eq!(summary.feature_count, 2);
         assert_eq!(summary.item_count, 9);
+    }
+
+    #[test]
+    fn validates_turn_signs_and_ball_way() {
+        let raw = r#"{
+            "name": "Bend",
+            "next": 10,
+            "roads": [
+                {"id": 1, "name": "Road", "kind": "asphalt", "closed": false, "pts": [[0,0,0,24],[80,0,0,24]], "feats": []},
+                {"id": 2, "name": "Ball way 1", "kind": "ball", "closed": false, "step": 5, "every": 3, "speed": 50, "pts": [[10,-20,0,3],[10,20,0,3]], "feats": []}
+            ],
+            "items": [
+                {"id": 3, "t": "turnl", "x": 0, "y": 0, "size": 3.7, "rot": 68, "r": 1, "s": 40, "side": 13},
+                {"id": 4, "t": "turnr", "x": 0, "y": 0, "size": 3.7, "rot": -68, "r": 1, "s": 40, "side": -13}
+            ]
+        }"#;
+        let (json, summary) = validate_and_normalize(raw).expect("signs and a ball way must validate");
+        assert_eq!((summary.road_count, summary.item_count), (2, 2));
+        assert!(json.to_string().contains("every"));
     }
 
     #[test]

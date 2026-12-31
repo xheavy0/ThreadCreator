@@ -472,6 +472,25 @@ export const TOOL_ICONS = {
      <path d="M7 9H17M7 12H17M7 15H17" stroke="#ff3b3b" stroke-width="1.9" stroke-linecap="round"/>`,
     'rgba(255,59,59,0.12)'
   ),
+  ball: wrap(
+    `<path d="M5 18.5L19 5.5" stroke="#8a6d52" stroke-width="4.5" stroke-linecap="round"/>
+     <circle cx="5.5" cy="18" r="3" fill="#8c2f22" stroke="#e0a21c" stroke-width="1.5"/>
+     <circle cx="18.5" cy="6" r="3" fill="#4a3560" stroke="#b07ae0" stroke-width="1.5"/>
+     <circle cx="12" cy="12" r="2.4" fill="#d9dee2"/>`,
+    'rgba(224,162,28,0.10)'
+  ),
+  turnl: wrap(
+    `<rect x="3" y="6.5" width="18" height="8.5" rx="1.2" fill="#2f2a3d" stroke="#e0b92c" stroke-width="1.4"/>
+     <path d="M9 8.5L6.5 10.75L9 13M13.5 8.5L11 10.75L13.5 13M18 8.5L15.5 10.75L18 13" stroke="#ffe23a" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
+     <path d="M7.5 15V19.5M16.5 15V19.5" stroke="#e0b92c" stroke-width="1.6"/>`,
+    'rgba(255,226,58,0.10)'
+  ),
+  turnr: wrap(
+    `<rect x="3" y="6.5" width="18" height="8.5" rx="1.2" fill="#2f2a3d" stroke="#e0b92c" stroke-width="1.4"/>
+     <path d="M6 8.5L8.5 10.75L6 13M10.5 8.5L13 10.75L10.5 13M15 8.5L17.5 10.75L15 13" stroke="#ffe23a" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
+     <path d="M7.5 15V19.5M16.5 15V19.5" stroke="#e0b92c" stroke-width="1.6"/>`,
+    'rgba(255,226,58,0.10)'
+  ),
   thorns: wrap(
     `<path d="M4 18.5L7 8.5L10 18.5M9 18.5L12 6.5L15 18.5M14 18.5L17 8.5L20 18.5" fill="#e4c491" fill-opacity=".3" stroke="#e4c491" stroke-width="1.6" stroke-linejoin="round"/>`,
     'rgba(228,196,145,0.11)'
