@@ -189,11 +189,15 @@
         <div class="set-page" id="set-keys" hidden>
           <input type="text" class="field-input" id="key-filter" spellcheck="false">
           <p class="insp-note" id="keys-hint"></p>
+          <div class="key-report" id="keys-report" role="status" hidden></div>
           <div class="key-list" id="key-list"></div>
         </div>
         <div class="set-page" id="set-mcp" hidden><div id="mcp-body"></div></div>
       </div>
       <div class="modal-f" id="set-foot">
+        <button class="btn" id="keys-import" type="button" data-setfoot="keys"></button>
+        <button class="btn start" id="keys-export" type="button" data-setfoot="keys"></button>
+        <input type="file" id="keys-file" accept=".txt,.keys,.cfg,.ini,.json" hidden>
         <button class="btn" id="keys-reset" type="button" data-setfoot="keys"></button>
         <button class="btn" id="mcp-copy" type="button" data-setfoot="mcp"></button>
         <button class="btn" id="mcp-refresh" type="button" data-setfoot="mcp"></button>

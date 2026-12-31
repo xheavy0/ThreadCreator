@@ -11401,6 +11401,26 @@ async function exportPng() {
   }
 }
 
+/** A key script chosen by the person: { name, text }, text is null for a file that is too large; null when nothing was chosen. */
+async function pickKeys() {
+  if (TAURI) return invoke('import_keys_dialog', { lang: currentLang });
+  return new Promise((done, fail) => {
+    const i = $('keys-file');
+    i.oncancel = () => done(null);
+    i.onchange = () => {
+      const f = i.files[0];
+      if (!f) { done(null); return; }
+      (f.size > 256 * 1024 ? Promise.resolve(null) : f.text()).then((text) => { i.value = ''; done({ name: f.name, text }); }, fail);
+    };
+    i.click();
+  });
+}
+async function saveKeys(text) {
+  if (!TAURI) { await browserSave(new Blob([text], { type: 'text/plain' }), 'threadcreator-keys.txt', 'Keys', '.txt'); return; }
+  const name = await invoke('export_keys_dialog', { text, lang: currentLang });
+  if (name) toast('ok', t().statSaved(name));
+}
+
 async function browserSave(blob, name, desc, ext) {
   if (window.showSaveFilePicker) {
     try { const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: desc, accept: { [blob.type]: [ext] } }] }); const w = await h.createWritable(); await w.write(blob); await w.close(); toast('ok', t().statSaved(h.name)); return; }
@@ -11739,7 +11759,7 @@ function keysChanged() {
 const SETT = createSettings({
   $, esc, t, KEYS, closeMenus: () => { closeMenus(); closeBasicFlyout(); hideTip(); }, focusMap: () => cv.focus(),
   overlays: () => OVERLAYS.map(([k, s]) => ({ key: k, label: t()[s], on: !!O[k] })), setOverlay,
-  keysChanged, renderMcp: renderMcpModal, loadMcp,
+  keysChanged, renderMcp: renderMcpModal, loadMcp, pickKeys, saveKeys, fail: (err) => toast('err', String(err?.message || err), 5000),
 });
 SETT.wire();
 /** G, or an axis letter and G: the object follows the pointer. */

@@ -5,7 +5,7 @@ use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
@@ -327,6 +327,93 @@ pub async fn export_png_dialog(
 }
 
 #[derive(Debug, Serialize)]
+pub struct KeyScript {
+    pub name: String,
+    /// None when the file is too large to be a key script.
+    pub text: Option<String>,
+}
+
+const KEY_SCRIPT_MAX: u64 = 256 * 1024;
+
+#[tauri::command]
+pub async fn import_keys_dialog(lang: String) -> Result<Option<KeyScript>, String> {
+    let is_ka = lang == "ka";
+    let title = if is_ka {
+        "კლავიშების სკრიპტის იმპორტი"
+    } else {
+        "Import Key Script"
+    };
+    let filter_name = if is_ka {
+        "კლავიშების სკრიპტი"
+    } else {
+        "Key Script"
+    };
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter(filter_name, &["txt", "keys", "cfg", "ini", "json"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    picked.map(|path| read_key_script(&path)).transpose()
+}
+
+fn read_key_script(path: &Path) -> Result<KeyScript, String> {
+    let fail = |e: std::io::Error| format!("Failed to read file: {e}");
+    let text = if fs::metadata(path).map_err(fail)?.len() > KEY_SCRIPT_MAX {
+        None
+    } else {
+        Some(String::from_utf8_lossy(&fs::read(path).map_err(fail)?).into_owned())
+    };
+    Ok(KeyScript {
+        name: path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        text,
+    })
+}
+
+#[tauri::command]
+pub async fn export_keys_dialog(text: String, lang: String) -> Result<Option<String>, String> {
+    let is_ka = lang == "ka";
+    let title = if is_ka {
+        "კლავიშების სკრიპტის შენახვა"
+    } else {
+        "Export Key Script"
+    };
+    let filter_name = if is_ka {
+        "კლავიშების სკრიპტი (TXT)"
+    } else {
+        "Key Script (TXT)"
+    };
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .set_file_name("threadcreator-keys.txt")
+            .add_filter(filter_name, &["txt"])
+            .save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+
+    atomic_write(&path, text.as_bytes())?;
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    Ok(Some(file_name))
+}
+
+#[derive(Debug, Serialize)]
 pub struct PickedImage {
     pub path: String,
     pub file_name: String,
@@ -492,4 +579,26 @@ pub async fn export_ai_pack_dialog(
         folder: out_dir.to_string_lossy().to_string(),
         files: written,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_scripts_are_read_and_too_large_files_are_not() {
+        let dir = std::env::temp_dir().join(format!("threadcreator-keys-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("my-keys.txt");
+        fs::write(&small, "# კლავიშები\nedit.dup = Ctrl+J\n").unwrap();
+        let read = read_key_script(&small).unwrap();
+        assert_eq!(read.name, "my-keys.txt");
+        assert!(read.text.unwrap().contains("edit.dup = Ctrl+J"));
+
+        let large = dir.join("map.json");
+        fs::write(&large, vec![b' '; KEY_SCRIPT_MAX as usize + 1]).unwrap();
+        assert!(read_key_script(&large).unwrap().text.is_none());
+        assert!(read_key_script(&dir.join("missing.txt")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -209,7 +209,24 @@ You can connect **Claude Code**, **Codex**, and **Antigravity** directly from th
 
 ## Keyboard Shortcuts
 
-All shortcuts are bound to **physical key codes** (working identically on English and Georgian keyboard layouts) and can be customized in **Settings → Shortcuts** (`Ctrl+,`).
+All shortcuts are bound to **physical key codes** (working identically on English and Georgian keyboard layouts) and can be customized in **Settings → Keys** (`Ctrl+,`).
+
+### Key Scripts
+
+**Settings → Keys → Import Script…** reads a text file with your own keys for any action; **Export…** writes every action with its present keys, ready to be edited or shared. A script only names keys, nothing in it is executed.
+
+```ini
+# action = key, another key
+edit.dup    = Ctrl+D, Shift+D
+view.focus  = Shift+F
+tool.mine   = Ctrl+M
+edit.sort   = none       # no key
+mouse.orbit = MMB, Alt+LMB
+```
+
+- Actions that the file does not name keep their keys, except a key that the file gives to another action.
+- Lines that cannot be used are listed with their number and the reason; the rest is imported. **Undo import** takes it all back.
+- JSON works too: `{ "edit.dup": ["Ctrl+D", "Shift+D"] }`. **Reset all** brings back the defaults below.
 
 ### Viewport & Camera
 

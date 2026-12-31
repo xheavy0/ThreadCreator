@@ -74,6 +74,8 @@ fn main() {
             commands::open_track_path,
             commands::save_track_dialog,
             commands::export_png_dialog,
+            commands::import_keys_dialog,
+            commands::export_keys_dialog,
             commands::pick_image_dialog,
             commands::export_ai_pack_dialog,
         ])
