@@ -186,9 +186,11 @@ const TOOLS = [
         name: { type: 'string', description: 'Road name.' },
         kind: {
           type: 'string',
-          enum: ['earth', 'wood', 'stone', 'asphalt', 'metal', 'sand', 'field', 'river', 'rail'],
-          description: 'Road/spline surface material (including river waterway and railway tracks).',
+          enum: ['earth', 'wood', 'stone', 'asphalt', 'metal', 'sand', 'field', 'river', 'rail', 'ball'],
+          description: 'Road/spline surface material (including river waterway and railway tracks). ball: the way of a rolling spiked ball, from its Spawner (first point) to its Ender (last point); width and height are set by the editor.',
         },
+        every: { type: 'number', description: 'For kind ball: a new ball every so many seconds (default 3).' },
+        speed: { type: 'number', description: 'For kind ball: speed of the ball in km/h (default 50).' },
         cond: {
           type: 'string',
           enum: ['dry', 'wet', 'ice'],
@@ -219,7 +221,7 @@ const TOOLS = [
   {
     name: 'track_add_objects',
     description:
-      'Batch-place AI blueprint pins, greybox landmarks, world/water/VFX/underground/railway elements, combat props, traps, pickups, or Easter eggs. Supported types: zone, prompt_pin, cam_pin, scale_ref, flow_arrow, grandstand, gate, lighttower, fueltank, container, crane, helipad, garage, safezone, deathzone, blockout, mount, rock, bldg, bunker, wall, arena, pine, waterfall, cave, mineshaft, train, vfx_rain, vfx_snow, vfx_lightning, vfx_storm, vfx_tornado, spawn, boss, weapon, heal, shield, portal, jpad, rtrap, mine, flame, crusher, hazard, saw, laser, thorns, cata, kick, easter, secretwall, switch, blue, orange, box, turbo, start, finish, ghump, gdip, note.',
+      'Batch-place AI blueprint pins, greybox landmarks, world/water/VFX/underground/railway elements, combat props, traps, pickups, or Easter eggs. Supported types: zone, prompt_pin, cam_pin, scale_ref, flow_arrow, grandstand, gate, lighttower, fueltank, container, crane, helipad, garage, safezone, deathzone, blockout, mount, rock, bldg, bunker, wall, arena, pine, waterfall, cave, mineshaft, train, vfx_rain, vfx_snow, vfx_lightning, vfx_storm, vfx_tornado, spawn, boss, weapon, heal, shield, portal, jpad, rtrap, mine, flame, crusher, hazard, saw, laser, thorns, cata, kick, easter, secretwall, switch, blue, orange, box, turbo, start, finish, turnl, turnr (turn signs beside a road), ghump, gdip, note.',
     inputSchema: {
       type: 'object',
       properties: {

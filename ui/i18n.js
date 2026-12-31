@@ -253,6 +253,7 @@ export const STRINGS = {
       field: 'მინდორი',
       river: 'მდინარე',
       rail: 'ლიანდაგი',
+      ball: 'ბურთის გზა',
     },
     kindsShort: {
       earth: 'მიწა',
@@ -264,6 +265,7 @@ export const STRINGS = {
       field: 'მინდორი',
       river: 'მდინარე',
       rail: 'ლიანდაგი',
+      ball: 'ბურთი',
     },
     roadConds: {
       dry: 'მშრალი',
@@ -331,9 +333,6 @@ export const STRINGS = {
     },
 
     sides: { both: 'ორივე მხარეს', left: 'მარცხნივ', right: 'მარჯვნივ' },
-    endModes: { flat: 'სწორი', point: 'წვეტიანი', round: 'მომრგვალებული' },
-    roadStartEnd: 'გზის დასაწყისი',
-    roadEndEnd: 'გზის ბოლო',
 
     // Tool names
     tools: {
@@ -412,6 +411,9 @@ export const STRINGS = {
       laser: 'ლაზერები',
       thorns: 'ეკლები',
       cata: 'კატაპულტა',
+      ball: 'ბურთი: Spawner და Ender',
+      turnl: 'მოხვევა მარცხნივ',
+      turnr: 'მოხვევა მარჯვნივ',
       mine: 'ნაღმი',
       flame: 'ცეცხლის ჭავლი',
       crusher: 'პრესი / ქრაშერი',
@@ -474,6 +476,9 @@ export const STRINGS = {
       cave: 'დადგი 3D ქვის გამოქვაბული სტალაქტიტებით და ღრმა ბნელი შესასვლელით.',
       mineshaft: 'დადგი ხის კოჭებიანი მაღაროს შესასვლელი ჩამოკიდებული ფარნით და მინი-ლიანდაგით.',
       rail: 'დახატე რკინიგზის ლიანდაგები ხის შპალებით — ზედ შეგიძლია მოძრავი მატარებელი გაუშვა.',
+      ball: 'დააჭირე იქ, საიდანაც ეკლიანი ბურთი უნდა გამოვიდეს (Spawner), მერე იქ, სადაც უნდა გაქრეს (Ender). მოსაღუნად გადაწიე შუა წერტილები.',
+      turnl: 'დააჭირე გზის ნაპირთან ან გაატარე — მაჩვენებელი ნაპირს თვითონ ებმება და მძღოლისკენ იყურება.',
+      turnr: 'დააჭირე გზის ნაპირთან ან გაატარე — მაჩვენებელი ნაპირს თვითონ ებმება და მძღოლისკენ იყურება.',
       train: 'დადგი 3D მატარებელი ვაგონებით (ლიანდაგზე სიჩქარის ჩართვისას ცოცხლად იმოძრავებს!).',
       vfx_rain: 'დადგი წვიმის ზონა ცოცხალი ანიმირებული წვეთებით.',
       vfx_snow: 'დადგი თოვლის ზონა ცოცხალი მოფარფატე ფიფქებით.',
@@ -641,6 +646,11 @@ export const STRINGS = {
     optRoadCond: 'გზის მდგომარეობა',
     optCars: 'ვაგონების რაოდენობა',
     optSpeed: 'სიჩქარე (0 = უძრავი)',
+    optBallEvery: 'ბურთი ყოველ რამდენ წამში გამოვიდეს',
+    optBallSpeed: 'ბურთის სიჩქარე (კმ/სთ)',
+    inspBallTime: 'Ender-ამდე მიდის',
+    inspBallSwap: 'Spawner-ისა და Ender-ის გაცვლა',
+    inspSeconds: (s) => `${s} წმ`,
     optScatterCount: 'რამდენი ტრეპი დაყაროს',
     btnScatterNow: 'რანდომ ტრეპების მიმოფანტვა',
 
@@ -769,6 +779,8 @@ export const STRINGS = {
     opMergedOf: (n) => `შეერთდა: ${n}. ახლა ერთად მოძრაობს`,
     opCutPickMid: 'ჯერ გზის შუა (თეთრი) წერტილი მონიშნე',
     opCutFilled: 'მოედანი და ტბა ვერ ჩაიჭრება',
+    opBallAlone: 'ბურთის გზა არ იჭრება და სხვა გზას არ უერთდება',
+    opBallEnd: 'ახლა დააჭირე იქ, სადაც ბურთი უნდა გაქრეს (Ender)',
     opCutEnd: 'ეს გზის ბოლოა, აქ ჩასაჭრელი არაფერია',
     opCutStep: 'აქ გადასახტომი ან ჩანჩქერია. სხვა წერტილი აირჩიე',
     opCutMany: (n) => `გზა ჩაიჭრა ${n} ადგილას`,
@@ -909,6 +921,7 @@ export const STRINGS = {
     newFieldPrefix: 'მინდორი ',
     newRiverPrefix: 'მდინარე ',
     newRailPrefix: 'ლიანდაგი ',
+    newBallPrefix: 'ბურთის გზა ',
     newConnectorPrefix: 'შემაერთებელი ',
 
     statRoadHover: (name, s, z, w) => `${name}: ${s}-ზე · სიმაღლე ${z} · სიგანე ${w}`,
@@ -1243,6 +1256,7 @@ export const STRINGS = {
       field: 'Field',
       river: 'River',
       rail: 'Railway',
+      ball: 'Ball way',
     },
     kindsShort: {
       earth: 'Dirt',
@@ -1254,6 +1268,7 @@ export const STRINGS = {
       field: 'Field',
       river: 'River',
       rail: 'Rail',
+      ball: 'Ball',
     },
     roadConds: {
       dry: 'Dry',
@@ -1320,9 +1335,6 @@ export const STRINGS = {
     },
 
     sides: { both: 'Both sides', left: 'Left side', right: 'Right side' },
-    endModes: { flat: 'Flat', point: 'Pointed', round: 'Rounded' },
-    roadStartEnd: 'Road start',
-    roadEndEnd: 'Road end',
 
     tools: {
       sel: 'Select & Move',
@@ -1400,6 +1412,9 @@ export const STRINGS = {
       laser: 'Lasers',
       thorns: 'Spikes',
       cata: 'Catapult',
+      ball: 'Ball: Spawner and Ender',
+      turnl: 'Turn sign, left',
+      turnr: 'Turn sign, right',
       mine: 'Landmine',
       flame: 'Flame Jet',
       crusher: 'Crusher Press',
@@ -1461,6 +1476,9 @@ export const STRINGS = {
       cave: 'Place a 3D rocky cavern mouth with stalactites and deep shadowed tunnel.',
       mineshaft: 'Place a timber-framed mine shaft entrance with glowing lantern and ore tracks.',
       rail: 'Draw twin-rail railway tracks with wooden crossties — trains can ride along them.',
+      ball: 'Click where the spiked ball comes out (Spawner), then where it disappears (Ender). Pull the points between to bend its way.',
+      turnl: 'Click beside the edge of a road, or drag for a row — the sign catches the edge and faces the driver.',
+      turnr: 'Click beside the edge of a road, or drag for a row — the sign catches the edge and faces the driver.',
       train: 'Place a 3D multi-car armored locomotive + wagons (rides smoothly along nearby railway tracks!).',
       vfx_rain: 'Place a localized animated Rain VFX zone.',
       vfx_snow: 'Place a localized animated Snowfall VFX zone.',
@@ -1626,6 +1644,11 @@ export const STRINGS = {
     optRoadCond: 'Road condition',
     optCars: 'Train cars',
     optSpeed: 'Speed (0 = static)',
+    optBallEvery: 'A ball every (seconds)',
+    optBallSpeed: 'Ball speed (km/h)',
+    inspBallTime: 'Time to the Ender',
+    inspBallSwap: 'Swap Spawner and Ender',
+    inspSeconds: (s) => `${s} s`,
     optScatterCount: 'Traps to scatter',
     btnScatterNow: 'Scatter Random Traps',
 
@@ -1750,6 +1773,8 @@ export const STRINGS = {
     opMergedOf: (n) => `Merged: ${n}. They now move together`,
     opCutPickMid: 'Select a middle (white) point of the road first',
     opCutFilled: 'A plaza or a lake cannot be cut',
+    opBallAlone: 'A ball way is not cut and joins no other road',
+    opBallEnd: 'Now click where the ball disappears (Ender)',
     opCutEnd: 'This is the end of the road, nothing to cut',
     opCutStep: 'There is a jump or a waterfall here. Choose another point',
     opCutMany: (n) => `Road cut in ${n} places`,
@@ -1890,6 +1915,7 @@ export const STRINGS = {
     newFieldPrefix: 'Field ',
     newRiverPrefix: 'River ',
     newRailPrefix: 'Rail ',
+    newBallPrefix: 'Ball way ',
     newConnectorPrefix: 'Connector ',
 
     statRoadHover: (name, s, z, w) => `${name}: at ${s} · elev ${z} · width ${w}`,

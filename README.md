@@ -51,7 +51,7 @@ When your layout is ready, export a complete **AI Reference Blueprint Pack** con
 ### Combat Arenas, Terrain, Liquids, Traps & VFX
 - **World & Greybox Library**: Arenas, walls, buildings (including destructible landmarks), bunkers, grandstands, gates, light towers, cranes, containers, helipads, garages, fuel tanks, blockout volumes, mountains, procedural rocks, pine trees, caves, mine shafts, and trains.
 - **Liquids & Weather VFX**: Winding rivers with shore stones and depth/damage attributes, pools, waterfalls, and localized VFX volumes (`rain`, `snow`, `lightning`, `storm`, `tornado`).
-- **Gameplay & Combat Systems**: Player spawns, boss spawns, weapon/heal/shield pickups, paired portals, jump pads, kickers, traps (mines, flamethrowers, crushers, saws, lasers, thorns, catapults), safe/death zones, secret walls, switches, and Easter egg relics.
+- **Gameplay & Combat Systems**: Player spawns, boss spawns, weapon/heal/shield pickups, paired portals, jump pads, kickers, traps (mines, flamethrowers, crushers, saws, lasers, thorns, catapults, a rolling spiked ball with its Spawner and Ender), turn signs that catch the edge of a road, safe/death zones, secret walls, switches, and Easter egg relics.
 - **Instant Arena Presets**: Bootstrap scenes with built-in templates (`coliseum`, `rooftop`, `wasteland`, `derby`, `cyberlands`, or custom-sized `blank` sheets).
 
 ### AI Blueprint Export & Live MCP Integration

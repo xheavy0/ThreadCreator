@@ -81,7 +81,8 @@ export function generateBlueprintMd(doc, { bounds = [-250, -250, 250, 250], road
       const zMin = fmt(Math.min(...zs)), zMax = fmt(Math.max(...zs));
       const wAvg = fmt(ws.reduce((a, b) => a + b, 0) / Math.max(1, ws.length));
       const wet = r.kind === 'river' ? `liquid: ${r.liq || 'water'}${r.lc ? ' ' + r.lc : ''}, surface ${fmt(r.low ?? 1.2)}m below the edge, ${fmt(r.deep ?? 2)}m deep${r.dmg ? `, ${r.dmg} damage/s` : ''}${r.rim ? ', stones along the shore' : ''}; ` : '';
-      const feats = wet + (r.feats || []).map((f) => `${f.t}@${Math.round(f.a)}-${Math.round(f.b)}m`).join(', ') || (wet ? wet.slice(0, -2) : '—');
+      const ball = r.kind === 'ball' ? `spiked ball from the first point (Spawner) to the last (Ender), every ${fmt(r.every ?? 3)}s at ${fmt(r.speed ?? 50)} km/h` : '';
+      const feats = ball || wet + (r.feats || []).map((f) => `${f.t}@${Math.round(f.a)}-${Math.round(f.b)}m`).join(', ') || (wet ? wet.slice(0, -2) : '—');
       lines.push(`| ${r.id} | ${r.name || 'Road'} | \`${r.kind}\` | \`${r.cond || 'dry'}\` | ${r.closed ? 'Yes' : 'No'} | ${len}m | ${wAvg}m | ${zMin}..${zMax}m | ${feats} |`);
     }
     lines.push('');
@@ -94,6 +95,7 @@ export function generateBlueprintMd(doc, { bounds = [-250, -250, 250, 250], road
     ['VFX & Weather Zones', ['vfx_rain', 'vfx_snow', 'vfx_lightning', 'vfx_storm', 'vfx_tornado']],
     ['Combat Spawns, Pickups & Tactical Volumes', ['spawn', 'sprace', 'sparena', 'spworld', 'spchal', 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad', 'kick', 'start', 'finish', 'safezone', 'deathzone', 'scale_ref', 'flow_arrow']],
     ['Traps & Hazards', ['rtrap', 'mine', 'flame', 'crusher', 'hazard', 'saw', 'laser', 'thorns', 'cata']],
+    ['Turn Signs', ['turnl', 'turnr']],
     ['Easter Eggs, Secret Walls & Triggers', ['easter', 'secretwall', 'switch', 'note']],
   ];
 

@@ -4,7 +4,7 @@ import { currentLang, setLang, t } from './i18n.js';
 import { CLIENT_ICONS, toolIconHtml } from './icons.js';
 import { buildPreset, localizeBuiltInDoc } from './presets.js';
 import { SUB, buildGeo, idx, isSharp, lerpA, r4, wrapA, endDir } from './roadgeo.js';
-import { createRoadOps, isFull, isSoft, isWet, lastPt, sameQ } from './roadops.js';
+import { isBall, createRoadOps, isFull, isSoft, isWet, lastPt, sameQ } from './roadops.js';
 import { createJoints, segDist } from './joints.js';
 import { WATER, createRoadTools, isFall, plazaPts, turnAt, turnPts, wrapDeg } from './roadtools.js';
 import { createRoadExtra } from './roadextra.js';
@@ -46,6 +46,7 @@ const KIND_COLOR = {
   field: '#5d8a45',
   river: '#1d8cd8',
   rail: '#59534c',
+  ball: '#6b5440',
 };
 const ARENA_MAT_COLOR = {
   concrete: '#5c626b',
@@ -185,6 +186,9 @@ const IT = {
   turbo: { g: 'prize', size: 7, m: 16 },
   ghump: { g: 'ground', size: 60, m: 4, f: ['h'], h: 5 },
   gdip: { g: 'ground', size: 60, m: 4, f: ['h'], h: 5 },
+  // Turn signs stand behind the edge of a road and look at the driver
+  turnl: { g: 'sign', size: 3.7, m: 16, gap: 5.7 },
+  turnr: { g: 'sign', size: 3.7, m: 16, gap: 5.7 },
   note: { g: 'race', size: 0, m: 14 },
 };
 for (const k in IT) IT[k].size ??= 8;
@@ -265,6 +269,8 @@ const O = {
   fwid: 60,
   rwid: 28,
   railWid: 11,
+  bevery: 3,
+  bspeed: 50,
   fslow: 40,
   wid: 20,
   er: 15,
@@ -433,21 +439,10 @@ function corner(r, e, side) {
   return side === 'l' ? [g.LX[i], g.LY[i]] : [g.RX[i], g.RY[i]];
 }
 const flat = () => ({ l: [0, 0], r: [0, 0] });
-function setEnd(r, e, mode) {
-  const w = r.pts.at(e ? -1 : 0)[3];
-  const k = 'e' + e;
-  if (mode === 'flat') { delete r[k]; dirty(r); return; }
-  let q = r[k];
-  if (!q || !q.one) q = r[k] = { l: [0, -w / 2], r: [0, w / 2], one: 1 };
-  if (mode === 'round') q.round = 1;
-  else delete q.round;
-  dirty(r);
-}
-const endMode = (r, e) => { const q = r['e' + e]; return !q ? 'flat' : q.one ? (q.round ? 'round' : 'point') : 'own'; };
 function hitCorner(m) {
   let b = null;
   for (const r of vRoads()) {
-    if (!r.closed) {
+    if (!r.closed && !isBall(r)) {
       for (const e of [0, 1]) {
         if (r.pts.at(e ? -1 : 0)[3] * view.k < 16) continue;
         for (const c of ['l', 'r']) {
@@ -473,25 +468,9 @@ function pullCorner(a, m) {
   const u = dx * Math.cos(an) + dy * Math.sin(an);
   const v = -dx * Math.sin(an) + dy * Math.cos(an);
   const q = (r[k] ??= flat());
-  const L = [u, v - w];
-  const R = [u, v + w];
-  if (q.one) { q.l = L; q.r = R; }
-  else {
-    q[a.c] = a.c === 'l' ? L : R;
-    const o = a.c === 'l' ? [q.r[0], q.r[1] - w] : [q.l[0], q.l[1] + w];
-    const oc = corner(r, a.e, a.c === 'l' ? 'r' : 'l');
-    a.near = hyp(o[0] - u, o[1] - v) < 2.5 || sdist(oc[0], oc[1], () => r.pts.at(a.e ? -1 : 0)[2], m) < 12 ? o : null;
-  }
+  // Half of the width always stays between the corners: an end is never pulled to a point.
+  if (a.c === 'l') q.l = [u, Math.max(v, q.r[1]) - w]; else q.r = [u, Math.min(v, q.l[1]) + w];
   dirty(r);
-}
-function dropCorner(a) {
-  const q = a.r['e' + a.e];
-  const w = a.r.pts.at(a.e ? -1 : 0)[3] / 2;
-  if (a.near && !q.one) {
-    const [u, v] = a.near;
-    q.l = [u, v - w]; q.r = [u, v + w]; q.one = 1;
-    dirty(a.r);
-  }
 }
 
 const dirty = (r) => GC.delete(r);
@@ -529,13 +508,14 @@ function near(r, x, y, max = 1e9, win = null) {
   const i = B_.i, w = !g.own ? g.W[i] : 2 * (B_.side > 0 ? hyp(g.LX[i] - g.X[i], g.LY[i] - g.Y[i]) : hyp(g.RX[i] - g.X[i], g.RY[i] - g.Y[i]));
   return { r, d: B_.d, side: B_.d * B_.side, s: g.S[i] + (g.S[i + 1] - g.S[i]) * B_.t, w };
 }
-function nearest(x, y, extra, skip) {
+/** balls: the ways of the ball count too, and come first. Only choosing with the mouse wants that; nothing rides on them. */
+function nearest(x, y, extra, skip, balls = false) {
   let b = null;
   for (const r of vRoads()) {
-    if (r === skip) continue;
+    if (r === skip || (isBall(r) && !balls)) continue;
     const q = near(r, x, y, 250 + extra);
     if (!q || q.d >= q.w / 2 + extra) continue;
-    q.v = q.d + (r.kind === 'field' ? 1e3 : 0);
+    q.v = q.d + (r.kind === 'field' ? 1e3 : isBall(r) ? -1e3 : 0);
     if (!b || q.v < b.v) b = q;
   }
   return b;
@@ -1025,7 +1005,7 @@ function defaultParent() {
 /** Everything that lies free in the list goes under parent groups by what it is: roads, plazas, buildings, … */
 function sortIntoGroups() {
   const by = new Map(), kind = (s) => {
-    if (s.r) return isWet(s.r) ? 'water' : s.r.kind === 'field' ? 'fields' : s.r.closed && s.r.fill ? 'plazas' : 'roads';
+    if (s.r) return isBall(s.r) ? 'traps' : isWet(s.r) ? 'water' : s.r.kind === 'field' ? 'fields' : s.r.closed && s.r.fill ? 'plazas' : 'roads';
     const g = IT[s.it.t].g;
     if (s.it.t === 'spawn' || SPAWN_TINT[s.it.t]) return 'spawns';
     if (g === 'trap' || g === 'hazard') return 'traps';
@@ -1133,6 +1113,7 @@ function commit() {
   followKids();
   if (KID?.on) MOV.settle(KID.h);
   XTR.refam();
+  layBalls();
   hangNew();
   tidyGroups();
   fresh = doc.next;
@@ -1178,7 +1159,7 @@ function load(d, keep, markClean = false) {
   localizeBuiltInDoc(doc, currentLang);
   GC = new WeakMap();
   sel = null; KID = null; parPick = null;
-  PL = null;
+  PL = null; BST = null;
   if (keep && OPS.S.ed && byId(OPS.S.ed)) sel = { r: byId(OPS.S.ed) }; else { OPS.S.ed = 0; OPS.S.psel = []; OPS.S.one = null; }
   if (typeof activeCamId !== 'undefined') { if (!keep || !getActiveCamera()) { activeCamId = null; pilotCam = false; } }
   act = null;
@@ -1204,7 +1185,7 @@ function syncModeSeg() {
 
 /* ---- route solver ---- */
 let RT = null;
-const isDriveRoad = (r) => !['field', 'river', 'rail'].includes(r.kind);
+const isDriveRoad = (r) => !['field', 'river', 'rail', 'ball'].includes(r.kind);
 
 function crossings() {
   const out = [];
@@ -1346,6 +1327,13 @@ function drawItemGlyph(c, tp, it = {}) {
       c.strokeStyle = '#39f0d8'; c.lineWidth = 0.08; c.strokeRect(-0.48, -0.42, 0.96, 0.84);
       for (const x of [-0.26, 0.08]) { P_(x, -0.28, x + 0.14, -0.28, x + 0.32, 0, x + 0.14, 0.28, x, 0.28, x + 0.18, 0); F('#d4ff3a'); }
       break;
+    case 'turnl': case 'turnr': {
+      const s = tp === 'turnl' ? 1 : -1;
+      B_(-0.5, -0.28, 1, 0.56, '#2f2a3d'); B_(-0.5, -0.28, 0.08, 0.56, '#e0b92c'); B_(0.42, -0.28, 0.08, 0.56, '#e0b92c');
+      for (let i = -1; i < 2; i++) { const x = i * 0.25; for (const y of [-0.2, 0.2]) { P_(x - s * 0.13, 0, x + s * 0.01, 0, x + s * 0.13, y, x - s * 0.01, y); F('#ffe23a'); } }
+      B_(-0.5, 0.28, 1, 0.07, '#ffffff');
+      break;
+    }
     case 'start': case 'finish':
       for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) B_(-0.12 + j * 0.12, -0.5 + i * 0.125, 0.12, 0.125, (i + j) % 2 ? '#fff' : tp === 'start' ? '#1f9d57' : '#111');
       break;
@@ -2026,6 +2014,7 @@ function paintItem(c, it) {
   c.save();
   c.translate(X, Y);
   if (!['box', 'blue', 'orange', 'heal', 'shield', 'easter', 'rtrap', 'flame', 'mine', 'weapon', 'portal', 'pine', 'boss'].includes(it.t)) c.rotate(-p.a);
+  if (o.g === 'sign') c.rotate(Math.PI / 2);
   if (it.t === 'kick') {
     const a = Math.max(m, 14), b = Math.max((it.w || 6) * view.k, 11);
     c.scale(a, b / 0.72);
@@ -2179,7 +2168,7 @@ function paint(c, clean) {
         c.clip(q.b); c.strokeStyle = 'rgba(240, 249, 255, 0.65)'; c.lineWidth = 2; c.setLineDash([5, 9]);
         line(c, r, 0, geo(r).L - (r.closed ? 0.01 : 0)); c.stroke(); c.setLineDash([]); c.restore();
       }
-      if (O.slope) { c.fillStyle = '#ff9a4d70'; c.fill(q.U); c.fillStyle = '#4aa8f570'; c.fill(q.D); }
+      if (O.slope && !isBall(r)) { c.fillStyle = '#ff9a4d70'; c.fill(q.U); c.fillStyle = '#4aa8f570'; c.fill(q.D); }
     }
     const cl = r.e0 || r.e1;
     for (const f of r.feats) {
@@ -2204,7 +2193,8 @@ function paint(c, clean) {
 
   for (const [r] of rs) if (isDriveRoad(r)) arrows(c, r);
   for (const [r] of rs) for (const f of r.feats) if (f.t === 'fence') fence2(c, r, f, sel && sel.f === f);
-  for (const grp of ['world', 'hazard', 'jump', 'prize', 'trap', 'combat', 'secret', 'race', 'vfx']) {
+  for (const [r] of rs) if (isBall(r)) ballEnds2(c, r);
+  for (const grp of ['world', 'hazard', 'jump', 'prize', 'trap', 'sign', 'combat', 'secret', 'race', 'vfx']) {
     for (const i of G(grp)) paintItem(c, i);
   }
   for (const i of G('blueprint')) if (!['zone', 'safezone', 'deathzone'].includes(i.t)) paintItem(c, i);
@@ -2453,6 +2443,7 @@ function overlay(c) {
     c.fillStyle = roadColor(q); c.fill(g.b); c.strokeStyle = '#ffffff'; c.lineWidth = 1.5;
     line(c, q, 0, geo(q).L - (q.closed ? 0.01 : 0)); c.stroke();
     if (!isPool(q)) q.pts.forEach((p) => { c.beginPath(); c.arc(sx(p[0]), sy(p[1]), 3, 0, TAU); c.fillStyle = '#fff'; c.fill(); });
+    if (isBall(q)) ballEnds2(c, q);
     if (mouse) text(c, liveTag(q), sx(mouse.x) + 10, sy(mouse.y) - 24, { b: 1 });
   }
   if (act && act.feat) {
@@ -2639,9 +2630,10 @@ const mk = (tp, x, y, q) => {
     const cnt = doc ? doc.items.filter((x) => x.t === 'group').length + 1 : 1;
     it.title = t().groupDefaultName(cnt);
   }
-  const attachable = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher', ...Object.keys(SPAWN_TINT)].includes(tp);
+  const attachable = ['trap', 'prize', 'race', 'jump', 'combat', 'sign'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher', ...Object.keys(SPAWN_TINT)].includes(tp);
   if (q && attachable) {
     it.r = q.r.id; it.s = q.s; it.side = o.one ? 0 : q.side;
+    if (o.g === 'sign') { it.rot = signRot(q.side); it.side = signSide(q.r, q.s, q.side); }
   }
   return it;
 };
@@ -2649,7 +2641,7 @@ const mk = (tp, x, y, q) => {
 function ghosts(m) {
   const tp = tool;
   if (!IT[tp]) return [];
-  const p = P[tp], o = IT[tp], q = nearest(m.x, m.y, 6), n = p.row || 1, out = [];
+  const p = P[tp], o = IT[tp], q = o.g === 'sign' ? signHold(m.x, m.y) : nearest(m.x, m.y, 6), n = p.row || 1, out = [];
   if (q && n > 1 && !o.R) {
     for (let i = 0; i < n; i++) { const g = mk(tp, m.x, m.y, q); g.side = q.side + (i - (n - 1) / 2) * p.sp; out.push(g); }
     return out;
@@ -2865,10 +2857,10 @@ function penStart(m) {
 
 /* ---- points of one road, opened with Tab ---- */
 let PL = null, ehov = null, ctrlDown = false;
-const liveRoad = () => (act && act.live) || (PL && PL.live) || null;
+const liveRoad = () => (act && act.live) || (PL && PL.live) || (BST && BST.live) || null;
 const liveTag = (q) => q.tag || (isPool(q) && (() => { const b = LIQ.ring(q).box; return `${m0(b[2] - b[0])} × ${m0(b[3] - b[1])}`; })()) || (q.closed ? t().liveLoopPrefix : '') + m0(geo(q).L);
 /** Ends whose corners can be pulled: a road with edges of its own has points for that instead. */
-const cornersOn = (r) => !r.closed && !r.own && (!OPS.S.ed || OPS.S.ed === r.id);
+const cornersOn = (r) => !r.closed && !isBall(r) && !r.own && (!OPS.S.ed || OPS.S.ed === r.id);
 
 function editMode(on) {
   const S = OPS.S;
@@ -3113,7 +3105,7 @@ function nextV(m, free_) {
 /** Height of the nearest road by a line of points, or 0. */
 function heightNear(l) {
   let z = 0, d = 20;
-  for (const p of l) for (const r of doc.roads) { if (isWet(r)) continue; const q = near(r, p[0], p[1], d); if (q && q.d < d) { d = q.d; z = at(r, q.s).z; } }
+  for (const p of l) for (const r of doc.roads) { if (isWet(r) || isBall(r)) continue; const q = near(r, p[0], p[1], d); if (q && q.d < d) { d = q.d; z = at(r, q.s).z; } }
   return z;
 }
 const setZ = (r, z) => { const v = z ?? heightNear(r.pts.filter((_, i) => i % 4 === 0)); for (const p of r.pts) p[2] = v; dirty(r); };
@@ -3199,7 +3191,7 @@ function follow(a, m) {
 function edgeAt(m, skip) {
   let b = null;
   for (const r of vRoads()) {
-    if (isWet(r) || r.kind === 'rail' || r === skip) continue;
+    if (isWet(r) || isBall(r) || r.kind === 'rail' || r === skip) continue;
     const k = near(r, m.x, m.y, 250);
     if (!k) continue;
     const put = (e, on) => { if (e < k.w / 2 + 14 / view.k && (!b || e < b.e)) b = { k, e, on }; };
@@ -3241,7 +3233,7 @@ let jA = null;
 const jpos = (j) => { const g = geo(j.r); return at(j.r, j.end == null ? j.s : j.end ? g.L : 0); };
 function joinPt(m) {
   let b = null;
-  for (const r of vRoads()) if (!r.closed) for (const e of [0, 1]) {
+  for (const r of vRoads()) if (!r.closed && !isBall(r)) for (const e of [0, 1]) {
     const p = r.pts.at(e ? -1 : 0), d = hyp(p[0] - m.x, p[1] - m.y);
     if (d < Math.max(p[3] / 2, 16 / view.k) && (!b || d < b.d)) b = { r, end: e, d };
   }
@@ -3323,7 +3315,7 @@ function join(a, b) {
 }
 
 function drag(a, m) {
-  const dx = m.x - a.x0, dy = m.y - a.y0, r = a.r, g = a.S, L = a.L, s0 = g[a.i], R = O.whole ? 1e9 : O.soft;
+  const dx = m.x - a.x0, dy = m.y - a.y0, r = a.r, g = a.S, L = a.L, s0 = g[a.i], R = O.whole ? 1e9 : isBall(r) ? Math.min(O.soft, L / 3) : O.soft;
   r.pts.forEach((p, i) => {
     let d = Math.abs(g[i] - s0); if (r.closed) d = Math.min(d, L - d);
     const w = i === a.i ? 1 : d >= R ? 0 : 0.5 + 0.5 * Math.cos(((Math.PI * d) / R) * (R > 1e8 ? 0 : 1));
@@ -3347,6 +3339,7 @@ const eraseAt = picks((m) => {
       if (hyp(p.x - m.x, p.y - m.y) < R) { raise(r, f, -1); r.feats.splice(r.feats.indexOf(f), 1); }
     }
     if (O.erRoad && isPool(r)) { if (LIQ.inRing(r, m.x, m.y)) doc.roads.splice(doc.roads.indexOf(r), 1); continue; }
+    if (O.erRoad && isBall(r)) { if ([r.pts[0], r.pts.at(-1)].some((p) => hyp(p[0] - m.x, p[1] - m.y) < R)) doc.roads.splice(doc.roads.indexOf(r), 1); continue; }
     if (O.erRoad) cut(r, m, R);
   }
   if (sel && !alive()) sel = null;
@@ -3558,7 +3551,7 @@ function press(e) {
     if (wr && whole(wr)) { pressObj({ r: wr }, e, m); return; }
     const fn = onFence(m);
     if (fn) { clearPointSel(); sel = fn; panel(); draw(); return; }
-    const q = nearest(m.x, m.y, 4 / view.k);
+    const q = nearest(m.x, m.y, 4 / view.k, null, true);
     if (q && q.d <= q.w / 2 && q.r.kind !== 'field') { clearPointSel(); pick(q); return; }
     const vg = onVerge(m);
     if (vg) { clearPointSel(); sel = vg; panel(); draw(); return; }
@@ -3585,6 +3578,7 @@ function press(e) {
     act = { pen: 1, raw: [x ? [x.p[0], x.p[1]] : [m.x, m.y]], ext: x };
     return;
   }
+  if (tool === 'ball') { const c = BST?.c || m; BST = null; act = { ball: 1, c, live: ballWay(c, m) }; draw(); return; }
   if (tool === 'join') {
     const p = joinPt(m);
     if (!p) { jA = null; $('stat').textContent = t().statClickRoad; draw(); return; }
@@ -3649,7 +3643,7 @@ function pressObj(s, e, m) {
   panel(); draw();
 }
 const hitRoad = picks((m) => {
-  const q = nearest(m.x, m.y, 4 / view.k);
+  const q = nearest(m.x, m.y, 4 / view.k, null, true);
   if (q && q.d <= q.w / 2 && q.r.kind !== 'field') return q.r;
   return onFence(m)?.r || onVerge(m)?.r || q?.r || vRoads().find((r) => inside(r, m.x, m.y)) || null;
 });
@@ -3719,15 +3713,96 @@ function ringRoad(c, R) {
   const n = Math.max(6, Math.round((TAU * R) / STEP));
   let z = 0, D = 1e9;
   for (let i = 0; i < n; i++) for (const r of doc.roads) {
+    if (isBall(r)) continue;
     const q = near(r, c.x + R * Math.cos((TAU * i) / n), c.y + R * Math.sin((TAU * i) / n), 12);
     if (q && q.d < D) { D = q.d; z = at(r, q.s).z; }
   }
   return { id: -1, name: t().newLoopPrefix.trim(), kind: O.kind, ...(O.cond !== 'dry' ? { cond: O.cond } : {}), closed: true, ring: 1, pts: Array.from({ length: n }, (_, i) => [c.x + R * Math.cos((TAU * i) / n), c.y + R * Math.sin((TAU * i) / n), z, O.width]), feats: [] };
 }
 
+/* ---- turn signs: they stand 1 m behind the edge of a road (or of the grass beside it) ---- */
+const signRot = (side) => (side < 0 ? -68 : 68);
+function signSide(r, s, side) {
+  const o = side < 0 ? -1 : 1, p = at(r, s), q = eg(r, p, o), w = hyp(q[0] - p.x, q[1] - p.y), d = Math.abs(Math.abs(side) - 1 - w);
+  let e = w;
+  for (const f of r.feats) if (f.t === 'verge' && has(r, f, s) && JNT.fSides(r, f).includes(o) && Math.abs(Math.abs(side) - 1 - w - f.w) < d) e = w + f.w;
+  return r4(o * (e + 1));
+}
+/** The road that would hold a sign put here: the one whose edge is the nearest. */
+function signHold(x, y) {
+  let b = null;
+  for (const r of vRoads()) {
+    if (isWet(r) || isBall(r) || r.kind === 'rail' || OPS.isFull(r)) continue;
+    const q = near(r, x, y, 250);
+    if (!q) continue;
+    const e = Math.abs(q.d - (Math.abs(signSide(r, q.s, q.side)) - 1));
+    if ((q.d <= q.w / 2 || e < 10) && (!b || e < b.e)) b = { ...q, e };
+  }
+  return b;
+}
+/** After the driving direction of a road was turned round its signs show the way of the new driver. */
+function turnSigns(r) {
+  for (const i of attached(r)) if (IT[i.t].g === 'sign') { i.rot = -wrapDeg((i.rot || 0) + 180); i.t = i.t === 'turnl' ? 'turnr' : 'turnl'; }
+}
+
+/* ---- the way of the spiked ball: it comes out of the Spawner (first point) and goes into the Ender (last point) ---- */
+let BST = null;
+/** How high the ball rolls there: on a road, else on a field, an arena or the ground. */
+function topZ(x, y) {
+  let b = null;
+  for (const f of [false, true]) {
+    for (const r of doc.roads) {
+      if (isWet(r) || isBall(r) || (r.kind === 'field') !== f) continue;
+      const q = near(r, x, y, 120);
+      if (q && q.d <= q.w / 2) { const z = surf(r, q.s, q.side); if (b === null || z > b) b = z; }
+      else if (!q || q.d > q.w / 2) { const i = inside(r, x, y) && over(r, x, y, 0); if (i) { const z = at(r, i.s).z; if (b === null || z > b) b = z; } }
+    }
+    if (b !== null) break;
+  }
+  const d = arenaZAt(x, y);
+  if (b !== null || d !== null) return Math.max(b ?? -1e9, d ?? -1e9);
+  if (!LAND || landOld) makeLand();
+  return groundAt(x, y);
+}
+/** The ways of the ball lie on whatever is under them. */
+function layBalls() {
+  for (const r of doc.roads) if (isBall(r)) { r.pts.forEach((p) => { p[2] = r4(topZ(p[0], p[1])); }); dirty(r); }
+}
+function ballWay(a, b) {
+  const l = hyp(b.x - a.x, b.y - a.y), h = (v) => Math.round(v * 2) / 2;
+  if (l < 8) return null;
+  const r = { id: -1, name: '', kind: 'ball', closed: false, step: 5, every: O.bevery, speed: O.bspeed, tag: `Spawner → Ender, ${m0(l)}`, pts: [a, b].map((p) => [h(p.x), h(p.y), r4(topZ(p.x, p.y)), 3]), feats: [] };
+  resample(r);
+  return r;
+}
+const ballSpeed = (r) => r.speed ?? 50, ballEvery = (r) => r.every ?? 3;
+const BALL_ENDS = [['Spawner', '#8c2f22', '#e0a21c'], ['Ender', '#4a3560', '#b07ae0']];
+/** Both ends from above. */
+function ballEnds2(c, r) {
+  const L = geo(r).L, z = Math.max(4.4 * view.k, 17);
+  BALL_ENDS.forEach(([n, col, rim], e) => {
+    const p = at(r, e ? L : 0), x = sx(p.x), y = sy(p.y);
+    c.beginPath(); c.arc(x, y, z / 2, 0, TAU); c.fillStyle = col; c.fill(); c.strokeStyle = rim; c.lineWidth = 2; c.stroke();
+    c.save(); c.translate(x, y); c.rotate(-p.a); c.beginPath();
+    if (e) { const q = z * 0.2; c.moveTo(-q, -q); c.lineTo(q, q); c.moveTo(-q, q); c.lineTo(q, -q); c.strokeStyle = '#ffffff'; c.stroke(); }
+    else { c.moveTo(z * 0.32, 0); c.lineTo(-z * 0.2, z * 0.26); c.lineTo(-z * 0.2, -z * 0.26); c.closePath(); c.fillStyle = '#ffffff'; c.fill(); }
+    c.restore();
+    if (O.names) text(c, n, x, y - z / 2 - 11, { b: 1, c: rim });
+  });
+}
+
 /** Puts an item at a point; the kinds that ride on roads catch onto one that passes there. */
 function moveItemTo(i, x, y) {
   const o = IT[i.t];
+  if (o.g === 'sign') {
+    const q = signHold(x, y), was = i.r ? i.side : 0;
+    if (q) {
+      // Freshly caught it turns to the driver, on the other side of the road it is mirrored.
+      if (!i.r) i.rot = signRot(q.side); else if (was * q.side < 0) i.rot = -i.rot;
+      i.r = q.r.id; i.s = q.s; i.side = signSide(q.r, q.s, q.side);
+    } else { if (i.r) free(i); i.x = x; i.y = y; }
+    return;
+  }
   const on = ['trap', 'prize', 'race', 'jump', 'combat'].includes(o.g) && !['note', 'boss', 'spawn', 'portal', 'crusher', ...Object.keys(SPAWN_TINT)].includes(i.t);
   const q = on && nearest(x, y, 4);
   if (q) { if (!i.r) i.rot = 0; i.r = q.r.id; i.s = q.s; i.side = o.one ? 0 : q.side; }
@@ -3767,6 +3842,7 @@ function move(e) {
       return;
     }
     if (PL) { angMove(m, e.shiftKey); draw(); return; }
+    if (BST) { BST.live = ballWay(BST.c, m); draw(); return; }
     if (tool === 'sel') {
       const gh = hitGizmo(e.offsetX, e.offsetY);
       const gId = gh ? gh.id : null;
@@ -3790,6 +3866,7 @@ function move(e) {
     }
     act.live = live(act);
   } else if (act.ring) { const R = hyp(m.x - act.c.x, m.y - act.c.y); act.live = R > 12 ? ringRoad(act.c, R) : null; }
+  else if (act.ball) act.live = ballWay(act.c, m);
   else if (act.plz) act.live = plaza(act.c, m, e.shiftKey);
   else if (act.pool) {
     if (!act.mv && hyp(e.offsetX - act.X, e.offsetY - act.Y) < 5) return;
@@ -3939,6 +4016,11 @@ function up() {
   }
   if (a.join) { const q = mouse && joinPt(mouse); if (joinOk(a.join, q)) join(a.join, q); else jA = a.join; draw(); return; }
   if (a.pen) finishPen(a);
+  else if (a.ball) {
+    // Two clicks or one drag: the first place is the Spawner, the second the Ender.
+    if (a.live) { const r = a.live; delete r.tag; r.id = nid(); r.name = t().newBallPrefix + (doc.roads.filter(isBall).length + 1); doc.roads.push(r); sel = { r }; commit(); }
+    else { BST = { c: a.c, live: null }; tell('opBallEnd'); }
+  }
   else if (a.pool) { if (a.live) LIQ.finish(a.live); else if (!a.mv) LIQ.pour(a.c); landOld = true; panel(); }
   else if (a.mp) editUp(a);
   else if (a.box) boxUp(a.box);
@@ -3958,7 +4040,7 @@ function up() {
       if (!a.keepMulti) selectRoadPoint(a.r, a.i, 'c');
       panel();
     }
-  } else if (a.cor) { if (a.mv) { dropCorner(a); commit(); } panel(); }
+  } else if (a.cor) { if (a.mv) commit(); panel(); }
   else if (a.it) { if (a.mv) commit(); panel(); }
   else if (a.edge) {
     if (isFall(a.f)) { a.f.a = a.a0; a.f.b = a.b0; if (a.to != null) RTL.putFall(a.r, a.f, a.to); }
@@ -4055,7 +4137,7 @@ function statusInfo() {
 function stat(m) {
   if (performance.now() < statHold) return;
   const L = t();
-  const q = nearest(m.x, m.y, 0);
+  const q = nearest(m.x, m.y, 0, null, true);
   if (q) { $('stat').textContent = L.statRoadHover(q.r.name, m0(q.s), m1(at(q.r, q.s).z), m0(q.w)); return; }
   const zVal = D3 ? (m.z ?? 0) : groundAt(m.x, m.y);
   $('stat').textContent = L.statCoords(Math.round(m.x * 10) / 10, Math.round(m.y * 10) / 10, Math.round((Number.isFinite(zVal) ? zVal : 0) * 10) / 10);
@@ -4261,7 +4343,7 @@ function makeLand() {
   let base = 1e9;
   const src = [];
   for (const r of doc.roads) {
-    if (isPool(r) || r.air) continue; // a pool lies in the ground, and under what hangs in the air the ground stays as it is
+    if (isPool(r) || r.air || isBall(r)) continue; // a pool lies in the ground, and under what hangs in the air the ground stays as it is
     const g = geo(r), st_ = Math.max(1, Math.ceil(r.pts.length / 90));
     r.pts.forEach((p, i) => {
       base = Math.min(base, p[2]);
@@ -4338,7 +4420,7 @@ function makeLand() {
   }
 
   for (const r of doc.roads) {
-    if (isPool(r)) continue;
+    if (isPool(r) || isBall(r)) continue;
     const g = geo(r), falls_ = steps.filter((q) => q.r === r);
     for (let i = 0; i < g.N; i += 2) {
       let e = 0, lo = r.kind === 'river' ? lowOf(r) + (r.deep ?? 2) : 1.2;
@@ -4521,7 +4603,7 @@ function thing(i) {
   const p = pos(i);
   const r = i.r && byId(i.r);
   const z = itemZ(i);
-  const s = ['prize', 'trap', 'combat', 'secret'].includes(o.g) && !['crusher', 'secretwall'].includes(i.t) ? imul : 1;
+  const s = ['prize', 'trap', 'combat', 'secret', 'sign'].includes(o.g) && !['crusher', 'secretwall'].includes(i.t) ? imul : 1;
   const S = i.size;
 
   // ── ARENA SLAB + PERIMETER WALLS ──
@@ -5037,6 +5119,15 @@ function thing(i) {
       disc3(F, S * 0.3, S / 2, 0.22, 16, K('#cfd5da'), K('#8d969d'));
       box3(F, -0.7, 0.7, -S * 0.62, S * 0.62, -0.2, 0.35, K('#3b4046'), K('#555c64'));
       break;
+    case 'turnl': case 'turnr': {
+      // Two striped posts and a dark board; its face looks back along the road, at the driver.
+      const h = S / 2, u = S / 3.7, e = i.t === 'turnl' ? 1 : -1;
+      for (const y of [-h * 0.62, h * 0.62]) for (let j = 0; j < 4; j++) { const z0 = (-0.6 + j * 0.5) * u; box3(F, -0.09 * u, 0.09 * u, y - 0.12 * u, y + 0.12 * u, z0, z0 + 0.5 * u, K(j % 2 ? '#2a2733' : '#c9a21a')); }
+      box3(F, -0.1 * u, 0.1 * u, -h, h, 1.4 * u, 2.8 * u, K('#2f2a3d'), K('#5b5470'));
+      for (const y of [-h, h - 0.35 * u]) box3(F, -0.14 * u, 0.14 * u, y, y + 0.35 * u, 1.35 * u, 2.85 * u, K('#c9a21a'), K('#e0b92c'));
+      for (let j = -1; j < 2; j++) for (const q of [-1, 1]) { const g = (a, b) => F(-0.13 * u, (j * 0.95 + e * a) * u, (2.1 + q * b) * u); quad(g(0.42, 0), g(-0.02, 0), g(-0.42, 0.55), g(0.02, 0.55), K('#ffe23a')); }
+      break;
+    }
     case 'laser': {
       const h = S / 2;
       for (const e of [-1, 1]) {
@@ -5134,9 +5225,35 @@ function ears(P_) {
   return out;
 }
 
+/** The way of the ball: a dark groove, the launcher at its start, the swallower at its end and two balls for scale. */
+function ballWay3(r) {
+  const g = geo(r), cols = ['#6b5440', '#3a2d22', '#6b5440'].map((c) => K(c));
+  const row = (i) => [0, 0.14, 0.86, 1].map((k) => { const x = g.LX[i] + (g.RX[i] - g.LX[i]) * k, y = g.LY[i] + (g.RY[i] - g.LY[i]) * k; return [x, y, topZ(x, y) + 0.25]; });
+  let a = row(0);
+  for (let i = 1; i < g.N; i++) { const b = row(i); for (let j = 0; j < 3; j++) quad(a[j], a[j + 1], b[j + 1], b[j], cols[j]); a = b; }
+  const s = Math.min(imul, 2.5);
+  /** An eight-sided pipe along the way, open at the front. */
+  const pipe = (F, x0, x1, ro, ri, k) => {
+    const p = (i, x, q) => { const w = ((i + 0.5) / 8) * TAU; return F(x, Math.cos(w) * q, 2 + Math.sin(w) * q); };
+    for (let i = 0; i < 8; i++) {
+      quad(p(i, x0, ro), p(i + 1, x0, ro), p(i + 1, x1, ro), p(i, x1, ro), k);
+      quad(p(i, x0, ri), p(i + 1, x0, ri), p(i + 1, x1, ri), p(i, x1, ri), K('#1c1614'));
+      for (const x of [x0, x1]) quad(p(i, x, ri), p(i + 1, x, ri), p(i + 1, x, ro), p(i, x, ro), k);
+    }
+  };
+  BALL_ENDS.forEach(([, col, rim], e) => {
+    const p = at(r, e ? g.L : 0), F = fr(p.x, p.y, topZ(p.x, p.y), e ? p.a + Math.PI : p.a, s);
+    pipe(F, -3.2, -0.4, 2.05, 1.45, K(col)); pipe(F, -0.4, 0, 2.2, 1.45, K(rim));
+    box3(F, -3.6, -3.2, -1.6, 1.6, 0.4, 3.6, K('#3b4046'), K('#555c64'));
+    for (const v of [-1.7, 1.7]) box3(F, -3, -0.6, v - 0.3, v + 0.3, -0.6, 0.9, K('#3b4046'), K('#555c64'));
+  });
+  for (const q of [0.04, 0.5]) { const p = at(r, Math.max(g.L * q, 0.5)); ball3(fr(p.x, p.y, topZ(p.x, p.y) + 0.2, p.a, s), 0, 0, 1.25, 1, K('#6d747c'), K('#d9dee2')); }
+}
+
 function road3(r) {
   const g = geo(r), q = sect(r), { L, R, off, n } = q;
   SE.set(r, q);
+  if (isBall(r)) { ballWay3(r); return; }
   if (isPool(r)) { LIQ.draw3(r); return; }
   const lq = isWet(r) && LIQ.liqOf(r), low3 = lowOf(r);
   const wood = r.kind === 'wood', metal = r.kind === 'metal', field = r.kind === 'field', river = r.kind === 'river', rail = r.kind === 'rail';
@@ -5807,7 +5924,7 @@ function paint3(c, clean) {
     }
     for (const it of litItems()) {
       const p = pos(it), q = IT[it.t];
-      const rad = it.t === 'arena' ? (it.size || 180) / 2 : Math.max((it.w || it.size) * (['prize', 'trap', 'combat'].includes(q.g) ? imul : 1), 6) / 2 + 1.5;
+      const rad = it.t === 'arena' ? (it.size || 180) / 2 : Math.max((it.w || it.size) * (['prize', 'trap', 'combat', 'sign'].includes(q.g) ? imul : 1), 6) / 2 + 1.5;
       poly3(c, ring3(p.x, p.y, itemZ(it) + 0.5, rad));
       c.strokeStyle = '#ffffff'; c.lineWidth = 2.2; c.stroke();
     }
@@ -5847,7 +5964,7 @@ function paint3(c, clean) {
       const R = tool === 'erase' ? O.er : tool === 'rtrap_brush' ? O.scatterRadius : tool === 'rock_brush' ? O.rockR : isSplineTool() ? PWd() / 2 : 0;
       c.strokeStyle = tool === 'rtrap_brush' ? '#ff7d5c' : '#ffffff'; c.lineWidth = 1.6;
       if (R) { poly3(c, ring3(m.x, m.y, (m.z || 0) + 0.5, R)); c.stroke(); }
-      for (const i of g) { const p = pos(i); poly3(c, ring3(p.x, p.y, itemZ(i) + 0.5, Math.max(IT[i.t].one ? 8 : (i.w || i.size) * (['prize', 'trap', 'combat'].includes(IT[i.t].g) ? imul : 1), 5) / 2)); c.stroke(); }
+      for (const i of g) { const p = pos(i); poly3(c, ring3(p.x, p.y, itemZ(i) + 0.5, Math.max(IT[i.t].one ? 8 : (i.w || i.size) * (['prize', 'trap', 'combat', 'sign'].includes(IT[i.t].g) ? imul : 1), 5) / 2)); c.stroke(); }
     }
     if (STR.hover != null) { const r = proad(); if (r) { const p = at(r, STR.hover); dot([p.x, p.y, surf(r, p.s, 0) + 0.5], 8, '#ffffff'); } }
   }
@@ -5885,6 +6002,7 @@ function paint3(c, clean) {
       }
     }
     for (const r of vRoads()) for (const f of r.feats) { const p = at(r, f.a + flen(r, f) / 2); say(flabel(r, f), p.x, p.y, p.z + 3, { c: FEAT[f.t].c }); }
+    for (const r of vRoads()) if (isBall(r)) BALL_ENDS.forEach(([n, , rim], e) => { const p = at(r, e ? geo(r).L : 0); say(n, p.x, p.y, p.z + 5 * Math.min(imul, 2.5), { b: 1, c: rim }); });
     if (viewK() > 0.35) for (const r of vRoads()) { if (isPool(r)) { const q = LIQ.ring(r), b = q.box; say(r.name, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, q.z, { b: 1 }); continue; } const p = at(r, geo(r).L / 2); say(`${r.name}, ${m0(geo(r).L3)}`, p.x, p.y, p.z + 2, { b: 1 }); }
   }
 
@@ -7907,7 +8025,7 @@ const GIZMO_ICONS = {
 // key: press the letter to pick the slot's tool, press it again to step through the family.
 const PS_ZONES = [
   [
-    { id: 'road', key: 'P', items: ['pen', 'ang', 'arc', 'ring', 'plr', 'plo', 'join', 'wid', 'wet', 'ice', 'field', 'verge', 'fence', 'block'] },
+    { id: 'road', key: 'P', items: ['pen', 'ang', 'arc', 'ring', 'plr', 'plo', 'join', 'wid', 'wet', 'ice', 'field', 'verge', 'fence', 'turnl', 'turnr', 'block'] },
     { id: 'arena', key: 'A', items: ['arena', 'wall'] },
     { id: 'elev', key: 'H', items: ['up', 'down', 'gap', 'drop', 'dip', 'hump', 'kick', 'tl', 'tr'] },
     { id: 'bridge', key: 'B', items: ['brw', 'brl', 'brs', 'tun'] },
@@ -7919,7 +8037,7 @@ const PS_ZONES = [
   ],
   [
     { id: 'combat', key: 'K', items: ['spawn', ...Object.keys(SPAWN_TINT), 'boss', 'weapon', 'heal', 'shield', 'portal', 'jpad'] },
-    { id: 'traps', key: 'T', items: ['rtrap', 'rtrap_brush', 'mine', 'flame', 'crusher', 'hazard', 'saw', 'laser', 'thorns', 'cata'] },
+    { id: 'traps', key: 'T', items: ['rtrap', 'rtrap_brush', 'mine', 'flame', 'crusher', 'hazard', 'saw', 'laser', 'thorns', 'cata', 'ball'] },
     { id: 'secrets', key: 'U', items: ['easter', 'secretwall', 'switch'] },
     { id: 'prizes', key: 'I', items: ['start', 'finish', 'blue', 'orange', 'box', 'turbo'] },
   ],
@@ -8470,7 +8588,7 @@ function wire(id, fn, done) {
 
 function setTool(tp) {
   tool = tp;
-  jA = null; act = null; hover = null; PL = null;
+  jA = null; act = null; hover = null; PL = null; BST = null;
   if (tp !== 'sel') { clearPointSel(); sel = null; OPS.S.ed = 0; OPS.S.psel = []; }
   closeBasicFlyout();
   refreshTools();
@@ -8532,6 +8650,7 @@ function options() {
   if (tp === 'pool') body += num('olow', L.optLevel, O.low, 0, 20, 0.1) + num('ordeep', L.optDepth, O.rdeep, 1, 40, 0.5) + `<label class="check-row"><input type="checkbox" id="orim" ${O.rim ? 'checked' : ''}><span>${esc(L.optRim)}</span></label>` + (O.psh === 'free' ? num('osm', L.optSmooth, O.smooth, 0, 60) : '');
   if (tp === 'rock_brush') body += rockRows('o', O.rockForm, P.rock.tone, true) + num('orkr', L.optBrushRadius, O.rockR, 6, 120) + num('orkg', L.optSpacing, O.rockGap, 2, 60) + num('orks', L.optSize, P.rock.size, 2, 80);
   if (tp === 'rock') body += rockRows('o', p.form, p.tone);
+  if (tp === 'ball') body += num('obevery', L.optBallEvery, O.bevery, 0.5, 60, 0.5) + num('obspeed', L.optBallSpeed, O.bspeed, 5, 200, 5);
   if (tp === 'rail') body += num('orailw', L.optWidth, O.railWid, 6, 36);
   if (tp === 'pen' || tp === 'field' || tp === 'river' || tp === 'rail') body += num('osm', L.optSmooth, O.smooth, 0, 60);
   if (tp === 'wid') body += num('owid', L.optNewWidth, O.wid, 4, 200);
@@ -8630,6 +8749,8 @@ function options() {
   wire('owidth', (v) => (O.width = v));
   wire('orwid', (v) => (O.rwid = v));
   wire('orailw', (v) => (O.railWid = v));
+  wire('obevery', (v) => (O.bevery = v));
+  wire('obspeed', (v) => (O.bspeed = v));
   wire('ofw', (v) => (O.fwid = v));
   wire('ofs', (v) => (O.fslow = v));
   if ($('osd')) $('osd').onchange = (e) => (p.sd = e.target.value);
@@ -9097,9 +9218,9 @@ function buildOutliner() {
   }).join('') });
 
   const listed = doc.roads.filter((r) => !inGroup.has(r) && !under.has(r) && hit(r.name, isPool(r) ? tname('pool') : kindName(r.kind), isWet(r) ? L.liqs[r.liq || 'water'] : '')).map((r) => ({ r }));
-  const roads = listed.filter((s) => !isPool(s.r)), pools = listed.filter((s) => isPool(s.r));
+  const roads = listed.filter((s) => !isPool(s.r) && !isBall(s.r)), pools = listed.filter((s) => isPool(s.r)), balls = listed.filter((s) => isBall(s.r));
   if (roads.length) groups.push({ id: 'roads', icon: toolIconHtml('pen'), name: L.statsRoadsHeading, count: roads.length, list: roads });
-  const bySlot = new Map(pools.length ? [['world', pools]] : []);
+  const bySlot = new Map([['world', pools], ['traps', balls]].filter(([, l]) => l.length));
   for (const it of doc.items) {
     if (it.t === 'group' || inGroup.has(it) || under.has(it) || !hit(itemLabel(it), tname(it.t), it.tag || '', it.id)) continue;
     const id = (slotForTool(it.t) || PS_SLOT_BY_ID.elev).id;
@@ -9302,7 +9423,7 @@ function panel() {
 
       let z0 = 1e9, z1 = -1e9, w0 = 1e9, w1 = 0;
       for (const q of doc.roads) for (const p of q.pts) { z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]); w0 = Math.min(w0, p[3]); w1 = Math.max(w1, p[3]); }
-      h += `<div class="kv"><span>${esc(L.statsAllRoads)}</span><b>${esc(m0(doc.roads.reduce((a, q) => a + (isPool(q) ? 0 : geo(q).L3), 0)))}</b></div>`;
+      h += `<div class="kv"><span>${esc(L.statsAllRoads)}</span><b>${esc(m0(doc.roads.reduce((a, q) => a + (isPool(q) || isBall(q) ? 0 : geo(q).L3), 0)))}</b></div>`;
       h += `<div class="kv"><span>${esc(L.statsMinMaxElev)}</span><b>${esc(m0(z0))} / ${esc(m0(z1))}</b></div>`;
       h += `<div class="kv"><span>${esc(L.statsMinMaxWidth)}</span><b>${esc(m0(w0))} / ${esc(m0(w1))}</b></div>`;
       for (const n of r.shuts || []) W.push(L.warnShut(n));
@@ -9457,7 +9578,7 @@ function reverse(r) {
     else if (f.t === 'up') f.t = 'down'; else if (f.t === 'down') f.t = 'up';
     else if (f.t === 'gap') f.h = -f.h; else if (f.t === 'drop') f.t = 'up';
   }
-  for (const i of attached(r)) { i.s = L - i.s; i.side = -i.side; }
+  for (const i of attached(r)) { i.s = L - i.s; i.side = -i.side; if (IT[i.t].g === 'sign') i.rot = wrapDeg((i.rot || 0) + 180); }
   const m = (q) => q && { ...q, l: q.r.map((v) => -v), r: q.l.map((v) => -v) };
   const a = m(r.e0), b = m(r.e1); delete r.e0; delete r.e1; if (b) r.e0 = b; if (a) r.e1 = a;
   for (const p of r.pts) if (p.length > 4) { const q = [...p]; for (let n = 0; n < 3; n++) { const sg = n < 2 ? -1 : 1; p[4 + n] = sg * (q[7 + n] || 0); p[7 + n] = sg * (q[4 + n] || 0); } }
@@ -9641,22 +9762,24 @@ function syncSetNumbers() {
   for (const [id, v] of [['gmx', c[0]], ['gmy', c[1]], ['gmz', gz?.dz || 0]]) if (document.activeElement !== $(id)) $(id).value = Math.round(v * 10) / 10;
 }
 
+const ballTime = (r) => (geo(r).L / (ballSpeed(r) / 3.6)).toFixed(1);
 function buildRoadCards(r, { compact = false } = {}) {
-  const L = t(), wet = isWet(r);
+  const L = t(), wet = isWet(r), ball = isBall(r);
   let tfBody = editPanel(r) +
     `<div class="kv"><span>${esc(L.inspLength)}</span><b>${esc(m0(geo(r).L3))}</b></div>` +
     `<div class="kv"><span>${esc(L.inspPoints)}</span><b>${r.pts.length}</b></div>`;
   if (r.plz) tfBody += num('zpw', L.optLength, r.plz.w, 6, 1000) + num('zph', L.optWidth, r.plz.h, 6, 1000) + num('zpa', L.inspRotation, r.plz.a, -180, 180);
   if (r.ring) tfBody += num('rr', L.inspRadius, geo(r).L / TAU, 10, 600);
-  if (!r.plz && !isPool(r)) tfBody += num('rw', L.inspUniformWidth, r.pts.reduce((a, p) => a + p[3], 0) / r.pts.length, 4, 200);
+  if (!r.plz && !isPool(r) && !ball) tfBody += num('rw', L.inspUniformWidth, r.pts.reduce((a, p) => a + p[3], 0) / r.pts.length, 4, 200);
 
-  let propBody = `<div class="row"><label for="rk">${esc(L.inspMaterial)}</label><select id="rk">${Object.keys(KIND_COLOR).map((k) => `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${esc(kindShort(k))}</option>`).join('')}</select></div>` +
-    (isDriveRoad(r) ? `<div class="row w"><label>${esc(L.optRoadCond)}</label><div class="kind-row">${['dry', 'wet', 'ice'].map((cd) => `<button type="button" class="kind ${(r.cond || 'dry') === cd ? 'on' : ''}" data-rcond="${cd}">${esc(L.roadConds[cd])}</button>`).join('')}</div></div>` : '');
-  if (!r.closed) {
-    for (const eIdx of [0, 1]) {
-      propBody += `<div class="row w"><label>${esc(eIdx ? L.roadEndEnd : L.roadStartEnd)}</label><div class="kind-row">${['flat', 'point', 'round'].map((k) => `<button type="button" class="kind ${endMode(r, eIdx) === k ? 'on' : ''}" data-end="${eIdx}${k}">${esc(L.endModes[k])}</button>`).join('')}</div></div>`;
-    }
+  if (ball) {
+    const body = num('rbe', L.optBallEvery, ballEvery(r), 0.5, 60, 0.5) + num('rbs', L.optBallSpeed, ballSpeed(r), 5, 200, 5) +
+      `<div class="kv"><span>${esc(L.inspBallTime)}</span><b id="rbt">${esc(L.inspSeconds(ballTime(r)))}</b></div><div class="insp-actions" style="margin-top:8px"><button type="button" class="btn small" id="rrev">${esc(L.inspBallSwap)}</button></div>`;
+    return amCard('transform', L.attrTransform, tfBody, { badge: m0(geo(r).L3), defaultClosed: compact }) + buildHierarchyCard(r, { r }) + amCard('props', L.attrProperties, body, { badge: kindShort(r.kind), defaultClosed: compact });
   }
+
+  let propBody = `<div class="row"><label for="rk">${esc(L.inspMaterial)}</label><select id="rk">${Object.keys(KIND_COLOR).filter((k) => k !== 'ball').map((k) => `<option value="${k}" ${r.kind === k ? 'selected' : ''}>${esc(kindShort(k))}</option>`).join('')}</select></div>` +
+    (isDriveRoad(r) ? `<div class="row w"><label>${esc(L.optRoadCond)}</label><div class="kind-row">${['dry', 'wet', 'ice'].map((cd) => `<button type="button" class="kind ${(r.cond || 'dry') === cd ? 'on' : ''}" data-rcond="${cd}">${esc(L.roadConds[cd])}</button>`).join('')}</div></div>` : '');
   if (wet) {
     propBody += `<div class="row"><label for="rliq">${esc(L.optLiquid)}</label><select id="rliq">${liqOptions(r.liq || 'water')}</select></div>` + (r.liq === 'custom' ? `<div class="row"><label>${esc(L.optColor)}</label><input type="color" id="rlc" value="${esc(r.lc || O.lqc)}"></div>` : '') +
       num('rlow', L.optLevel, lowOf(r), 0, 40, 0.1) + num('rdp', L.optDepth, r.deep ?? 2, 1, 40, 0.5) + num('rdmg', L.optDmg, LIQ.dmgOf(r), 0, 200, 1);
@@ -9674,8 +9797,9 @@ function buildRoadCards(r, { compact = false } = {}) {
 function wireRoadCards(e, r) {
   if ($('rn')) $('rn').onchange = (ev) => { r.name = ev.target.value.trim() || r.name; commit(); };
   wire('rs', (v) => (r.slow = v), commit);
+  wire('rbe', (v) => (r.every = v), commit);
+  wire('rbs', (v) => { r.speed = v; $('rbt').textContent = t().inspSeconds(ballTime(r)); }, commit);
   if ($('rvg')) $('rvg').onclick = () => { r.feats = r.feats.filter((x) => x.t !== 'verge'); const nf = { id: nid(), t: 'verge', a: 0, b: geo(r).L, h: P.verge.h, w: P.verge.w, sd: P.verge.sd }; r.feats.push(nf); sel = { r, f: nf }; commit(); };
-  for (const b of e.querySelectorAll('[data-end]')) b.onclick = () => { setEnd(r, +b.dataset.end[0], b.dataset.end.slice(1)); commit(); };
   if ($('rfill')) $('rfill').onchange = (ev) => { if (ev.target.checked) r.fill = true; else delete r.fill; commit(); };
   if ($('rk')) $('rk').onchange = (ev) => { r.kind = ev.target.value; delete r.auto; if (!isWet(r)) for (const k of ['liq', 'lc', 'low', 'dmg', 'rim']) delete r[k]; landOld = true; commit(); };
   for (const b of e.querySelectorAll('[data-rcond]')) b.onclick = () => { if (b.dataset.rcond === 'dry') delete r.cond; else r.cond = b.dataset.rcond; commit(); };
@@ -9693,7 +9817,7 @@ function wireRoadCards(e, r) {
   if ($('rfn')) $('rfn').onclick = () => { r.feats = r.feats.filter((x) => x.t !== 'fence'); const nf = { id: nid(), t: 'fence', a: 0, b: geo(r).L, h: P.fence.h, sd: 'both', on: r.feats.some((x) => x.t === 'verge') ? 'verge' : 'road' }; r.feats.push(nf); if (!OPS.S.ed) sel = { r, f: nf }; commit(); };
   const c = r.pts.reduce((a, p) => [a[0] + p[0] / r.pts.length, a[1] + p[1] / r.pts.length], [0, 0]);
   wire('rr', (v) => { const k = grip(r), q = v / (geo(r).L / TAU); r.pts.forEach((p) => { p[0] = c[0] + (p[0] - c[0]) * q; p[1] = c[1] + (p[1] - c[1]) * q; }); dirty(r); regrip(r, k); }, () => { resample(r); commit(); });
-  if ($('rrev')) $('rrev').onclick = () => { reverse(r); commit(); };
+  if ($('rrev')) $('rrev').onclick = () => { reverse(r); turnSigns(r); commit(); };
   if ($('rop')) $('rop').onclick = () => { if (r.own) { OPS.ringOpen(r); return; } r.feats = r.feats.filter((x) => x.b > x.a); r.pts.push([...r.pts[0]]); const a = r.pts.at(-1), b = r.pts.at(-2); a[0] = (a[0] + b[0] * 2) / 3; a[1] = (a[1] + b[1] * 2) / 3; r.closed = false; delete r.ring; delete r.fill; dirty(r); for (const it of attached(r)) it.s = Math.min(it.s, geo(r).L); resample(r); commit(); };
   if ($('rcl')) $('rcl').onclick = () => { const p = r.pts, n = p.length, dz = p[n - 1][2] - p[0][2]; p.forEach((q, idx_) => (q[2] -= (dz * idx_) / (n - 1))); delete r.e0; delete r.e1; r.closed = true; if (isSoft(r)) r.fill = true; dirty(r); resample(r); commit(); };
 }
@@ -10155,9 +10279,9 @@ function inspector() {
 
   // ── ROAD / RIVER / FIELD / PLAZA INSPECTOR ──
   const r = sel.r, wet = isWet(r), hid = !!r.hide;
-  const roadTypeLbl = r.kind === 'field' ? L.inspRoadField : wet ? (r.closed ? tname('pool') : tname('river')) : r.plz || (r.closed && r.fill) ? L.inspPlaza : r.closed ? L.inspRoadLoop : L.inspRoadOpen;
+  const roadTypeLbl = isBall(r) ? kindShort('ball') : r.kind === 'field' ? L.inspRoadField : wet ? (r.closed ? tname('pool') : tname('river')) : r.plz || (r.closed && r.fill) ? L.inspPlaza : r.closed ? L.inspRoadLoop : L.inspRoadOpen;
   const hdr = `<div class="am-header">` +
-    `<div class="am-header-top">${toolIconHtml(r.kind === 'field' ? 'field' : isPool(r) ? 'pool' : wet ? 'river' : r.plz ? (r.plz.t === 'o' ? 'plo' : 'plr') : 'pen')}` +
+    `<div class="am-header-top">${toolIconHtml(isBall(r) ? 'ball' : r.kind === 'field' ? 'field' : isPool(r) ? 'pool' : wet ? 'river' : r.plz ? (r.plz.t === 'o' ? 'plo' : 'plr') : 'pen')}` +
     `<input type="text" class="am-title-input" id="rn" aria-label="${esc(L.inspRoadNameAria)}" value="${esc(r.name)}">` +
     `<span class="am-type-pill">${esc(roadTypeLbl)}</span></div>` +
     `<div class="am-quick-bar">` +
@@ -10502,6 +10626,14 @@ const MCP_OPS = {
       feats: cleanFeats(args.feats, FEAT, warnings, 'new road'),
     };
     if (isWet(r)) warnings.push(...applyLiquid(r, args));
+    if (isBall(r)) {
+      if (r.closed || r.feats.length) throw new Error('A ball way runs from its Spawner (first point) to its Ender (last point): it is never closed and has no features');
+      Object.assign(r, { step: 5, every: clamp(toNum(args.every) ?? 3, 0.5, 60), speed: clamp(toNum(args.speed) ?? 50, 5, 200) });
+      delete r.fill; delete r.cond;
+      for (const p of r.pts) p[3] = 3;
+      if (geo(r).L < 8) throw new Error('A ball way needs at least 8 m between the Spawner and the Ender');
+      resample(r);
+    }
     r.id = nid();
     for (const f of r.feats) f.id = nid();
     doc.roads.push(r);
@@ -11626,6 +11758,7 @@ function nudge(code, d) {
 // Escape backs out one level at a time.
 function escapeStep() {
   if (PL) { planKey('Escape'); return; }
+  if (BST) { BST = null; draw(); return; }
   if (parPick) { parentPicked(null); return; }
   if (openMenu || POPOVERS.some((id) => !$(id).hidden)) { closeMenus(); closeBasicFlyout(); }
   else if (GIZMO.lock) { GIZMO.lock = null; buildGizmoBar(); draw(1); }

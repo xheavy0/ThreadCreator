@@ -131,6 +131,8 @@ export function normalizeDoc(raw, { kinds, feats, items, strict = false }) {
       if (!r || !Object.hasOwn(kinds, r.kind)) throw new Error(`${label}: unknown kind "${r?.kind}". Use one of ${Object.keys(kinds).join(', ')}`);
       const road = { ...r, name: String(r.name ?? ''), closed: !!r.closed, pts: cleanPoints(r.pts, label), feats: cleanFeats(r.feats, feats, issues, label) };
       for (const k of ['liq', 'lc', 'low', 'dmg', 'rim', 'deep']) if (road[k] !== undefined) { const v = road[k]; delete road[k]; for (const w of applyLiquid(road, { [k]: v })) issues.push(`${label}: ${w}`); }
+      // Ends drawn to a point or round in older maps are straight now.
+      for (const k of ['e0', 'e1']) if (road[k]?.one) delete road[k];
       claim(road);
       doc.roads.push(road);
     } catch (err) {

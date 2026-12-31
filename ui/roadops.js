@@ -10,7 +10,9 @@ const { PI } = Math;
 const TAU = PI * 2;
 
 export const isWet = (r) => r.kind === 'river';
-export const isSoft = (r) => r.kind === 'field' || r.kind === 'river';
+/** The way of the spiked ball: it lies on top of everything and joins nothing. */
+export const isBall = (r) => r.kind === 'ball';
+export const isSoft = (r) => r.kind === 'field' || r.kind === 'river' || isBall(r);
 export const isFull = (r) => !!(r.closed && r.fill);
 export const lastPt = (r, e) => r.pts[e ? r.pts.length - 1 : 0];
 export const sameQ = (a, b) => a.r === b.r && a.i === b.i && a.k === b.k;
@@ -27,7 +29,7 @@ export function createRoadOps(C) {
   const own = (r) => { r.own = true; delete r.plz; dirty(r); };
 
   /* ---- places ---- */
-  const sides = (r) => (isFull(r) ? (area(r.pts) > 0 ? ['c', 'r'] : ['c', 'l']) : ['c', 'l', 'r']);
+  const sides = (r) => (isBall(r) ? ['c'] : isFull(r) ? (area(r.pts) > 0 ? ['c', 'r'] : ['c', 'l']) : ['c', 'l', 'r']);
   function ppos(r, i, k) {
     const g = geo(r), j = i * SUB, z = r.pts[i][2];
     if (k === 'c') return { x: g.X[j], y: g.Y[j], z };
@@ -145,6 +147,7 @@ export function createRoadOps(C) {
   function welds() {
     const a = [];
     for (const r of doc().roads) {
+      if (isBall(r)) continue;
       const g = geo(r), wet = isWet(r);
       for (let i = 0; i < r.pts.length; i++) for (const k of sides(r)) {
         const j = i * SUB, x = k === 'c' ? g.X[j] : k === 'l' ? g.LX[j] : g.RX[j], y = k === 'c' ? g.Y[j] : k === 'l' ? g.LY[j] : g.RY[j];
@@ -183,7 +186,7 @@ export function createRoadOps(C) {
     for (const g of ws) if (g.some((p) => hasQ(t0, p))) for (const p of g) if (!hasQ(t, p)) t.push(p);
     const of = (id) => { if (!m.has(id)) { const n = road(id).pts.length; m.set(id, { c: new Array(n).fill(0), l: new Array(n).fill(0), r: new Array(n).fill(0), pin: new Set() }); } return m.get(id); };
     for (const q of t) {
-      const r = road(q.r), g = geo(r), R = whole ? 1e9 : q.k === 'c' ? soft : esoft;
+      const r = road(q.r), g = geo(r), R = whole ? 1e9 : q.k !== 'c' ? esoft : isBall(r) ? Math.min(soft, g.L / 3) : soft;
       if (q.k === 'c' && r.fam && !r.closed) { for (const [id, w] of C.flow(q, R, ws)) { const c = of(id).c; w.forEach((v, i) => { c[i] = Math.max(c[i], v); }); } continue; }
       const a = of(q.r)[q.k];
       for (let i = 0; i < a.length; i++) {
@@ -348,6 +351,7 @@ export function createRoadOps(C) {
   /* ---- merge ---- */
   function merge(toLast) {
     if (!S.ed) return;
+    if (S.psel.some((q) => isBall(road(q.r)))) { C.tell('opBallAlone'); return; }
     // One end with another just beside it, as after a cut.
     if (S.psel.length === 1 && S.psel[0].k === 'c' && isEnd(S.psel[0])) {
       const q = S.psel[0], p = pp(q), e = q.i > 0 ? 1 : 0;
@@ -508,6 +512,7 @@ export function createRoadOps(C) {
     let done = 0, first = null, why = 'opCutPickMid';
     for (const [id, ql] of byRoad(mids)) {
       const r = road(id);
+      if (isBall(r)) { why = 'opBallAlone'; continue; }
       if (isFull(r)) { why = 'opCutFilled'; continue; }
       const n = r.pts.length, g = geo(r), ps = r.pts.map((_, i) => g.S[i * SUB]);
       let l = [...new Set(ql.map((q) => q.i))].sort((a, b) => a - b), k = l.length;
@@ -545,7 +550,7 @@ export function createRoadOps(C) {
     const old = (r, e) => { const m = was.find((q) => q.r === r.id); return m ? m.p[e ? m.p.length - 1 : 0] : lastPt(r, e); };
     let best = null;
     for (const [r, e] of ends) {
-      if (!r || !doc().roads.includes(r) || r.closed || r.kind === 'field') continue;
+      if (!r || !doc().roads.includes(r) || r.closed || r.kind === 'field' || isBall(r)) continue;
       const [p, dp] = last(r, e);
       for (const o of doc().roads) {
         if (o.closed || o.kind !== r.kind || (o.cond || 'dry') !== (r.cond || 'dry')) continue;
@@ -668,6 +673,6 @@ export function createRoadOps(C) {
 
   return {
     S, key, picked, sides, ppos, pp, isEnd, ed, byRoad, setEdges, mid, bare, straight, keepPlaces, refine, rotate, recenter, welds, holdC, holdEdges,
-    grab, put, moveBy, warp, liftTo, nudge, settle, softC, dropPts, merge, runOf, openAt, cutRoad, unite, unmerge, ringOpen, delPts, sync, refreshWelds, mean, dist,
+    isFull, grab, put, moveBy, warp, liftTo, nudge, settle, softC, dropPts, merge, runOf, openAt, cutRoad, unite, unmerge, ringOpen, delPts, sync, refreshWelds, mean, dist,
   };
 }
