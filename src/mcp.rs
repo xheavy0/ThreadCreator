@@ -60,11 +60,34 @@ pub struct McpStatePayload {
 
 type PendingSlot = Arc<(Mutex<Option<Result<Value, String>>>, Condvar)>;
 
+/// Opens once the editor listens for `mcp:request`. The port is up earlier than the editor,
+/// and an event sent before that would be lost.
+#[derive(Default)]
+struct ReadyGate {
+    ready: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl ReadyGate {
+    fn set(&self, ready: bool) {
+        *self.ready.lock().unwrap() = ready;
+        self.cv.notify_all();
+    }
+
+    /// Waits until the gate is open; false when it is still closed after `timeout`.
+    fn wait(&self, timeout: Duration) -> bool {
+        let guard = self.ready.lock().unwrap();
+        let (guard, _) = self.cv.wait_timeout_while(guard, timeout, |ready| !*ready).unwrap();
+        *guard
+    }
+}
+
 pub struct McpBridge {
     pub token: String,
     pub server_script: PathBuf,
     pub bridge_config: PathBuf,
     pub running: Mutex<bool>,
+    ui_ready: ReadyGate,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, PendingSlot>>,
     sessions: Mutex<HashMap<String, McpSession>>,
@@ -190,6 +213,7 @@ impl McpBridge {
             server_script,
             bridge_config,
             running: Mutex::new(false),
+            ui_ready: ReadyGate::default(),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
@@ -214,6 +238,10 @@ impl McpBridge {
                 std::thread::spawn(move || bridge_c.handle_connection(&app_c, conn));
             }
         });
+    }
+
+    pub fn set_ui_ready(&self, ready: bool) {
+        self.ui_ready.set(ready);
     }
 
     pub fn complete(&self, id: u64, res: Result<Value, String>) {
@@ -284,6 +312,11 @@ impl McpBridge {
         args: Value,
         client: &str,
     ) -> Result<Value, String> {
+        // Together with the wait for the reply this stays under the 45 s of the MCP script.
+        if !self.ui_ready.wait(Duration::from_secs(8)) {
+            return Err("ThreadCreator is still starting, retry in a second.".into());
+        }
+
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let slot: PendingSlot = Arc::new((Mutex::new(None), Condvar::new()));
         self.pending
@@ -581,6 +614,24 @@ pub fn connect_client(bridge: &McpBridge, key: &str, enable: bool) -> Result<Mcp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_wait_for_the_editor_to_listen() {
+        let gate = Arc::new(ReadyGate::default());
+        assert!(!gate.wait(Duration::from_millis(20)), "closed at the start");
+
+        let opener = Arc::clone(&gate);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            opener.set(true);
+        });
+        assert!(gate.wait(Duration::from_secs(5)), "opens for whoever waits already");
+        t.join().unwrap();
+        assert!(gate.wait(Duration::ZERO), "stays open");
+
+        gate.set(false);
+        assert!(!gate.wait(Duration::ZERO), "closed again while the page reloads");
+    }
 
     #[test]
     fn merges_and_removes_antigravity_mcp_preserving_existing() {

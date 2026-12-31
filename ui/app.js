@@ -10531,16 +10531,26 @@ const oneOf = (v, list, label) => {
   return v;
 };
 
-/** Moves an item in world space; an item riding on a road is released first. */
+/** Moves an item in world space; an item riding on a road is released first. A turn sign catches the edge of a road there. */
 function placeItem(it, spec) {
   const x = spec.x === undefined ? null : toNum(spec.x), y = spec.y === undefined ? null : toNum(spec.y);
   if ((spec.x !== undefined && x === null) || (spec.y !== undefined && y === null)) return ['x and y must be numbers'];
   if (x === null && y === null) return [];
+  if (IT[it.t].g === 'sign') {
+    const p = pos(it);
+    moveItemTo(it, x ?? p.x, y ?? p.y);
+    if (!it.r) return [NO_EDGE];
+    const q = pos(it);
+    it.x = r4(q.x); it.y = r4(q.y);
+    return [];
+  }
   if (it.r) free(it);
   if (x !== null) it.x = x;
   if (y !== null) it.y = y;
   return [];
 }
+
+const NO_EDGE = 'no edge of a road within 10 m, the sign stands free and does not turn to the driver';
 
 const MCP_OPS = {
   track_get_state() {
@@ -10651,7 +10661,7 @@ const MCP_OPS = {
       const x = toNum(spec.x), y = toNum(spec.y);
       if (x === null || y === null) { skipped.push({ index, t: spec.t, reason: 'x and y must be numbers' }); return; }
       const base = mk(spec.t, x, y, null);
-      warnings.push(...applyItemSpec(base, spec).map((w) => `#${index} ${w}`));
+      warnings.push(...[...(IT[spec.t].g === 'sign' ? placeItem(base, { x, y }) : []), ...applyItemSpec(base, spec)].map((w) => `#${index} ${w}`));
       ids.push(add(base).id);
     });
     if (!ids.length) throw new Error(`Nothing was added: ${skipped.map((s) => `#${s.index} "${s.t}" ${s.reason}`).join('; ')}. Valid types: ${Object.keys(IT).join(', ')}`);
@@ -11988,7 +11998,7 @@ async function init() {
   size();
 
   // Listen to live MCP bridge events from Rust
-  listen('mcp:request', (ev) => handleMcpRequest(ev.payload));
+  listen('mcp:request', (ev) => handleMcpRequest(ev.payload)).then(() => invoke('mcp_ready')).catch(() => {});
   listen('mcp:sessions', (ev) => {
     if (mcpState) {
       mcpState.sessions = ev.payload || [];

@@ -64,6 +64,7 @@ fn main() {
             commands::load_bootstrap,
             commands::mcp_status,
             commands::mcp_connect,
+            commands::mcp_ready,
             commands::mcp_reply,
             commands::autosave_track,
             commands::save_tabs,

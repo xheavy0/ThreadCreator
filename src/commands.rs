@@ -47,6 +47,8 @@ pub struct SavedFile {
 #[tauri::command]
 pub fn load_bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
     let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
+    // The page starts (again): it does not listen for MCP requests yet.
+    state.mcp.set_ui_ready(false);
     let prefs = storage.load_prefs();
     let autosave = storage.load_autosave().and_then(|raw| {
         validate_and_normalize(&raw)
@@ -85,6 +87,12 @@ pub async fn mcp_connect(
     tauri::async_runtime::spawn_blocking(move || connect_client(&bridge, &key, enable))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// The editor listens for MCP requests from now on.
+#[tauri::command]
+pub fn mcp_ready(state: State<'_, AppState>) {
+    state.mcp.set_ui_ready(true);
 }
 
 #[tauri::command]

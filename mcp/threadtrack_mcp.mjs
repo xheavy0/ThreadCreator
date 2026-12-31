@@ -221,7 +221,7 @@ const TOOLS = [
   {
     name: 'track_add_objects',
     description:
-      'Batch-place AI blueprint pins, greybox landmarks, world/water/VFX/underground/railway elements, combat props, traps, pickups, or Easter eggs. Supported types: zone, prompt_pin, cam_pin, scale_ref, flow_arrow, grandstand, gate, lighttower, fueltank, container, crane, helipad, garage, safezone, deathzone, blockout, mount, rock, bldg, bunker, wall, arena, pine, waterfall, cave, mineshaft, train, vfx_rain, vfx_snow, vfx_lightning, vfx_storm, vfx_tornado, spawn, boss, weapon, heal, shield, portal, jpad, rtrap, mine, flame, crusher, hazard, saw, laser, thorns, cata, kick, easter, secretwall, switch, blue, orange, box, turbo, start, finish, turnl, turnr (turn signs beside a road), ghump, gdip, note.',
+      'Batch-place AI blueprint pins, greybox landmarks, world/water/VFX/underground/railway elements, combat props, traps, pickups, or Easter eggs. Supported types: zone, prompt_pin, cam_pin, scale_ref, flow_arrow, grandstand, gate, lighttower, fueltank, container, crane, helipad, garage, safezone, deathzone, blockout, mount, rock, bldg, bunker, wall, arena, pine, waterfall, cave, mineshaft, train, vfx_rain, vfx_snow, vfx_lightning, vfx_storm, vfx_tornado, spawn, boss, weapon, heal, shield, portal, jpad, rtrap, mine, flame, crusher, hazard, saw, laser, thorns, cata, kick, easter, secretwall, switch, blue, orange, box, turbo, start, finish, turnl, turnr (turn signs: within 10 m of the edge of a road they catch it and face the driver; leave rot out for that), ghump, gdip, note.',
     inputSchema: {
       type: 'object',
       properties: {
