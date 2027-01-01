@@ -108,9 +108,13 @@ fn main() {
         setup: Some(setup),
         poll: Some(poll),
         scenes: &[
+            ("start", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.toasts.clear();
+            }),
             ("default", |s: &mut EditorState| {
                 s.lang = Lang::En;
-                s.load_preset("cyberlands", "", None);
+                s.load_preset("coliseum", "", None);
                 s.toasts.clear();
             }),
             ("coliseum", |s: &mut EditorState| {

@@ -112,7 +112,7 @@ flowchart LR
 
 1. **Native Rust Core & Persistence (`src/track.rs`, `src/storage.rs`, `src/commands.rs`, `src/mcp.rs`, `src/mcp_ops.rs`)**:
    - Handles strict JSON level schema validation & RaceEdit import, atomic crash-safe autosave and multi-tab project management (`src/tabs.rs`), native OS file dialogs (`rfd`), PNG/OBJ/AI Blueprint Pack writing (`src/blueprint.rs`), layout-independent physical-key shortcuts (`src/keys.rs`), and the authenticated local TCP MCP bridge (`127.0.0.1:37210`).
-   - Embeds `mcp/threadtrack_mcp.mjs`, `mcp/SKILL.md`, `data/default_track.json`, and bundled Noto Sans / Noto Sans Georgian fonts (`assets/fonts/`) directly into the single standalone executable.
+   - Embeds `mcp/threadtrack_mcp.mjs`, `mcp/SKILL.md`, and bundled Noto Sans / Noto Sans Georgian fonts (`assets/fonts/`) directly into the single standalone executable.
 2. **Native GPU 3D Engine & Geometry (`src/gpu_renderer.rs`, `src/mesh3d.rs`, `src/road_geo.rs`, `src/road_ops.rs`)**:
    - Implements a custom `rune::compose::Compositor` with WGSL flat-shaded terrain + 10m contour + fog shaders, 2-pass depth-tested 3D scene line rendering, multi-slot offscreen render targets (Main 3D, 2×2 Quad View, Camera Viewfinder PIP), and synchronous GPU texture readback for live PNG exports and MCP screenshots.
 3. **Rune Studio UI & Vector Viewport (`src/ui/`, `src/viewport2d.rs`, `src/strip.rs`, `src/i18n.rs`, `src/theme.rs`)**:
@@ -128,7 +128,6 @@ flowchart LR
 │   └── ui/             # Modular Rune UI (titlebar/menus, toolbar, viewport/strip, outliner/dock, modals)
 ├── assets/             # Bundled Noto Sans & Noto Sans Georgian fonts, app logo & client SVGs
 ├── mcp/                # Zero-dependency stdio MCP server & embedded AI level-design skill
-├── data/               # Embedded default starter track JSON
 ├── icons/              # Application icons & installer assets
 ├── docs/               # Animated demo GIF and preview screenshots
 ├── Cargo.toml          # Rust crate manifest (Rune + rune-gpu, zero WebView/Tauri)

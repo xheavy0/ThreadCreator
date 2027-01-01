@@ -2,13 +2,11 @@
 
 use crate::mcp::{connect_client, McpBridge, McpStatePayload};
 use crate::storage::{atomic_write, AppPrefs, Storage};
-use crate::track::{validate_and_normalize, TrackSummary};
+use crate::track::{validate_and_normalize, TrackDoc, TrackSummary};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-pub const DEFAULT_TRACK_JSON: &str = include_str!("../data/default_track.json");
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BootstrapPayload {
@@ -81,7 +79,7 @@ pub fn load_bootstrap(storage: &Storage, mcp: &McpBridge) -> BootstrapPayload {
         prefs,
         autosave,
         autosave_matches_file,
-        default_track: DEFAULT_TRACK_JSON.to_string(),
+        default_track: TrackDoc::blank("Untitled Map", "racing").to_json_string(),
         tabs: storage.load_tabs(),
         mcp: mcp.state_payload(),
     }

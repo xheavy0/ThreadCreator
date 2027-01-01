@@ -1231,15 +1231,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_embedded_default_track() {
-        let raw = include_str!("../data/default_track.json");
-        let (norm, summary) = validate_and_normalize(raw).expect("default track must be valid");
-        assert!(summary.road_count >= 5);
-        assert!(summary.item_count >= 50);
-        assert!(summary.point_count > 100);
+    fn validates_blank_and_preset_tracks() {
+        let blank = TrackDoc::blank("Test Map", "arena");
+        let raw = blank.to_json_string();
+        let (norm, summary) = validate_and_normalize(&raw).expect("blank track must be valid");
+        assert_eq!(summary.road_count, 0);
+        assert_eq!(summary.item_count, 0);
         assert!(!norm.is_empty());
-        let (doc, _) = TrackDoc::from_json_str(raw).expect("typed TrackDoc must parse default track");
-        assert_eq!(doc.roads.len(), summary.road_count);
+
+        let col = crate::presets::build_preset("coliseum", crate::i18n::Lang::En, "");
+        let (doc, _) = normalize_doc_value(col, false).expect("coliseum preset must normalize");
+        assert!(!doc.roads.is_empty());
+        assert!(!doc.items.is_empty());
     }
 
     #[test]

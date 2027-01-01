@@ -8,7 +8,7 @@ pub enum Lang {
 
 impl Lang {
     pub fn from_code(s: &str) -> Self {
-        if s == "en" { Lang::En } else { Lang::Ka }
+        if s == "ka" { Lang::Ka } else { Lang::En }
     }
     pub fn code(self) -> &'static str {
         match self {
@@ -366,7 +366,6 @@ pub fn preset_cards(lang: Lang) -> Vec<(&'static str, &'static str, &'static str
             ("rooftop", "არენა", "სახურავების ბრძოლა", "4 ცათამბჯენის ბაქანი ფოლადის ხიდებით, ბატუტებით, პორტალებით, დანგრევადი კოშკებით და ბოსით."),
             ("wasteland", "არენა", "კანიონის დანგრევა", "მთებით შემოსაზღვრული კანიონი მჟავის ორმოთი, ბუნკერებით, ტრეპებით და გაბზარული საიდუმლო კედლით."),
             ("derby", "ჰიბრიდი", "რვიანი დერბი", "ჰიბრიდული რბოლა + ბრძოლა რვიან ტრასაზე ცენტრალური ქრაშერით და იარაღებით."),
-            ("cyberlands", "რბოლა", "CyberLands ტრასა", "მრავალდონიანი სარბოლო ტრასა ხიდებით, ტრამპლინებით, სიმაღლეებით და მოკლე გზებით."),
             ("blank_arena", "ცარიელი", "ცარიელი რუკა", "აირჩიე ზომა, ტიპი და გარემო და დაიწყე სუფთა ფურცლიდან."),
         ]
     } else {
@@ -375,7 +374,6 @@ pub fn preset_cards(lang: Lang) -> Vec<(&'static str, &'static str, &'static str
             ("rooftop", "ARENA", "Skyline Rooftops", "4 high-rise rooftop battle platforms linked by steel skybridges, jump pads, portals, destructible towers & gunship boss."),
             ("wasteland", "ARENA", "Demolition Wasteland", "Mountain-ringed canyon bowl with acid pit, concrete bunkers, random trap minefield, boss arena & secret wall."),
             ("derby", "HYBRID", "Figure-8 Derby", "Hybrid racing + vehicular combat figure-8 with central crusher crossroads, weapons, random traps & grandstands."),
-            ("cyberlands", "RACING", "CyberLands Circuit", "Multi-level racing track with bridges, jumps, elevation profiles & alternate shortcuts."),
             ("blank_arena", "BLANK", "Blank Map", "Choose size, type and environment and start from a clean sheet."),
         ]
     }

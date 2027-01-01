@@ -18,7 +18,8 @@ use crate::i18n::{
     rock_tone_name, scale_ref_name, tool_name, weapon_name,
 };
 use crate::icons::{
-    tool_icon, UI_PANEL_BOTTOM, UI_PANEL_LEFT, UI_PANEL_RIGHT, UI_PLUS, UI_REDO, UI_SAVE, UI_UNDO,
+    tool_icon, UI_CLOSE, UI_PANEL_BOTTOM, UI_PANEL_LEFT, UI_PANEL_RIGHT, UI_PLUS, UI_REDO,
+    UI_SAVE, UI_UNDO,
 };
 use crate::road_ops::ObjRef;
 use crate::theme::{
@@ -55,7 +56,10 @@ pub fn studio_btn(
         .border(1.0, brd)
         .hover(if active { ACCENT_SOFT } else { HOVER })
         .cursor(Cursor::Pointer)
-        .on_press(on_click)
+        .on_press(move |st: &mut EditorState, tx: &mut Tx| {
+            tx.instant();
+            on_click(st);
+        })
         .child(text(label.into()).font(font_xs()).color(fg))
 }
 
@@ -75,7 +79,10 @@ pub fn primary_btn(
         .border(1.0, ACCENT)
         .hover(WHITE)
         .cursor(Cursor::Pointer)
-        .on_press(on_click)
+        .on_press(move |st: &mut EditorState, tx: &mut Tx| {
+            tx.instant();
+            on_click(st);
+        })
         .child(text(label.into()).font(font_bold()).color(ACCENT_TXT))
 }
 
@@ -231,16 +238,20 @@ fn build_titlebar(s: &EditorState, lead_inset: f32, trail_inset: f32) -> El {
     }
 
     // Undo / Redo / Save icon buttons (.edit-box)
+    let has_tab = s.tabs.has_open_tab();
+    let can_undo = s.tabs.active_opt().map(|t| !t.hist.is_empty()).unwrap_or(false);
+    let can_redo = s.tabs.active_opt().map(|t| !t.fut.is_empty()).unwrap_or(false);
     let edit_box = row()
         .h_full()
         .px(6.0)
         .gap(1.0)
         .items_center()
-        .child(icon_btn("tb-undo", &UI_UNDO, 15.0, false, s.tabs.active().hist.is_empty(), |st| st.undo()))
-        .child(icon_btn("tb-redo", &UI_REDO, 15.0, false, s.tabs.active().fut.is_empty(), |st| st.redo()))
-        .child(icon_btn("tb-save", &UI_SAVE, 15.0, s.tabs.is_dirty(), false, |st| st.trigger_save(false)));
+        .child(icon_btn("tb-undo", &UI_UNDO, 15.0, false, !can_undo, |st| st.undo()))
+        .child(icon_btn("tb-redo", &UI_REDO, 15.0, false, !can_redo, |st| st.redo()))
+        .child(icon_btn("tb-save", &UI_SAVE, 15.0, s.tabs.is_dirty(), !has_tab, |st| st.trigger_save(false)));
 
     // Project Tabs Strip (C4D/Chrome top-rounded tabs merging into #111214 menurow)
+    // Every open project tab ALWAYS includes a close (`×`) button, including the last open tab.
     let mut tabs_row = row().h_full().items_end().gap(2.0);
     for (idx, tab) in s.tabs.tabs.iter().enumerate() {
         let active = idx == s.tabs.active_idx;
@@ -250,13 +261,13 @@ fn build_titlebar(s: &EditorState, lead_inset: f32, trail_inset: f32) -> El {
         } else {
             tab.doc.name.clone()
         };
-        let mut tab_el = row()
+        let tab_el = row()
             .key(format!("tab-{idx}"))
             .h(31.0)
-            .min_w(112.0)
+            .min_w(118.0)
             .max_w(240.0)
             .pl(12.0)
-            .pr(if s.tabs.tabs.len() > 1 { 6.0 } else { 12.0 })
+            .pr(6.0)
             .gap(6.0)
             .items_center()
             .corners([6.0, 6.0, 0.0, 0.0])
@@ -277,31 +288,20 @@ fn build_titlebar(s: &EditorState, lead_inset: f32, trail_inset: f32) -> El {
                     .font(font_sm())
                     .color(if active { TEXT } else { TEXT_2 })
                     .grow(1.0),
-            );
-        if s.tabs.tabs.len() > 1 {
-            tab_el = tab_el.child(
+            )
+            .child(
                 el().key(format!("tab-close-{idx}"))
-                    .size(18.0, 18.0)
+                    .size(19.0, 19.0)
                     .center()
                     .radius(4.0)
                     .hover(CARD_2)
                     .cursor(Cursor::Pointer)
-                    .on_press(move |st: &mut EditorState| {
-                        if st.tabs.tabs.len() <= 1 {
-                            return;
-                        }
-                        if st.tabs.tabs[idx].doc_snapshot_dirty() {
-                            st.modal = ActiveModal::UnsavedClose(idx);
-                        } else {
-                            st.tabs.close_tab(idx);
-                            st.sync_map_text_fields();
-                            st.mark_dirty_all();
-                            st.fit_view();
-                        }
+                    .on_press(move |st: &mut EditorState, tx: &mut Tx| {
+                        tx.instant();
+                        st.request_close_tab(idx);
                     })
-                    .child(text("×").font(font_md()).color(TEXT_3)),
+                    .child(icon(&UI_CLOSE, 10.5).color(TEXT_3)),
             );
-        }
         tabs_row = tabs_row.child(tab_el);
     }
     tabs_row = tabs_row.child(
@@ -316,38 +316,40 @@ fn build_titlebar(s: &EditorState, lead_inset: f32, trail_inset: f32) -> El {
     // Draggable flex spacer
     let drag_spacer = el().grow(1.0).h_full().window_drag();
 
-    // Mode Switcher: flat underline tabs (Racing | Arena | Hybrid) matching .topbar .mode-seg
+    // Mode Switcher: flat underline tabs (Racing | Arena | Hybrid) shown when a project is open
     let mut mode_seg = row().h_full().items_center().gap(2.0).mr(8.0);
-    for m in ["racing", "arena", "hybrid"] {
-        let on = s.doc().mode == m;
-        let btn = col()
-            .key(format!("mode-{m}"))
-            .h_full()
-            .px(11.0)
-            .items_center()
-            .cursor(Cursor::Pointer)
-            .on_press(move |st: &mut EditorState| {
-                st.doc_mut().mode = m.to_string();
-                st.commit();
-            })
-            .child(el().h(5.0))
-            .child(
-                el().grow(1.0)
-                    .center()
-                    .child(
-                        text(mode_name(lang, m))
-                            .font(font_sm())
-                            .color(if on { TEXT } else { TEXT_2 }),
-                    ),
-            )
-            .child(
-                el().w_full()
-                    .h(2.0)
-                    .mb(3.0)
-                    .radius(1.0)
-                    .fill(if on { ACCENT } else { Color::TRANSPARENT }),
-            );
-        mode_seg = mode_seg.child(btn);
+    if has_tab {
+        for m in ["racing", "arena", "hybrid"] {
+            let on = s.doc().mode == m;
+            let btn = col()
+                .key(format!("mode-{m}"))
+                .h_full()
+                .px(11.0)
+                .items_center()
+                .cursor(Cursor::Pointer)
+                .on_press(move |st: &mut EditorState| {
+                    st.doc_mut().mode = m.to_string();
+                    st.commit();
+                })
+                .child(el().h(5.0))
+                .child(
+                    el().grow(1.0)
+                        .center()
+                        .child(
+                            text(mode_name(lang, m))
+                                .font(font_sm())
+                                .color(if on { TEXT } else { TEXT_2 }),
+                        ),
+                )
+                .child(
+                    el().w_full()
+                        .h(2.0)
+                        .mb(3.0)
+                        .radius(1.0)
+                        .fill(if on { ACCENT } else { Color::TRANSPARENT }),
+                );
+            mode_seg = mode_seg.child(btn);
+        }
     }
 
     // 3 Panel visibility toggle buttons (Left Rail, Bottom Profile, Right Dock)
@@ -480,13 +482,23 @@ fn build_menu_dropdown(s: &EditorState, menu_id: &'static str) -> El {
                 .child(item("m-new", pick(lang, "ახალი რუკა...", "New Map..."), "Ctrl+N", |st| st.modal = ActiveModal::NewMap))
                 .child(item("m-presets", pick(lang, "პრესეტების გალერეა...", "Presets Gallery..."), "", |st| st.modal = ActiveModal::Presets))
                 .child(item("m-open", pick(lang, "გახსნა (JSON)...", "Open Track..."), "Ctrl+O", |st| st.trigger_open_dialog()))
+                .child(item("m-close", pick(lang, "პროექტის დახურვა", "Close Project"), "Ctrl+W", |st| {
+                    if st.tabs.has_open_tab() {
+                        let idx = st.tabs.active_idx;
+                        st.request_close_tab(idx);
+                    }
+                }))
                 .child(sep())
                 .child(item("m-save", pick(lang, "შენახვა", "Save"), "Ctrl+S", |st| st.trigger_save(false)))
                 .child(item("m-saveas", pick(lang, "შენახვა როგორც...", "Save As..."), "Ctrl+Shift+S", |st| st.trigger_save(true)))
                 .child(sep())
                 .child(item("m-png", pick(lang, "ექსპორტი PNG...", "Export PNG..."), "", |st| st.trigger_export_png()))
                 .child(item("m-obj", pick(lang, "ექსპორტი 3D OBJ...", "Export Greybox OBJ..."), "", |st| st.trigger_export_obj()))
-                .child(item("m-aipack", pick(lang, "AI Blueprint Pack...", "Export AI Blueprint Pack..."), "", |st| st.modal = ActiveModal::AiPack));
+                .child(item("m-aipack", pick(lang, "AI Blueprint Pack...", "Export AI Blueprint Pack..."), "", |st| {
+                    if st.tabs.has_open_tab() {
+                        st.modal = ActiveModal::AiPack;
+                    }
+                }));
         }
         "edit" => {
             box_el = box_el
@@ -797,30 +809,44 @@ fn build_statusbar(s: &EditorState) -> El {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    let default_hint = pick(
-        lang,
-        "Shift+მარცხენა ან შუა: ტრიალი · Space+მარცხენა: გაწევა · ბორბალი: ზუმი · მარჯვენა+WASD: ფრენა · F: მონიშნულთან · Shift+A: დამატება",
-        "Shift+Left or middle button: orbit · Space+Left: pan · Wheel: zoom to cursor · Right button+WASD: fly · F: zoom to selection · Shift+A: add",
-    );
-
-    let cam_alt = s.camera_altitude_m();
-    let sb_info = if lang.is_ka() {
-        format!(
-            "გზები: {} · ობიექტები: {} · კამერა {} მ",
-            s.doc().roads.len(),
-            s.doc().items.len(),
-            cam_alt
+    let default_hint = if s.tabs.has_open_tab() {
+        pick(
+            lang,
+            "Shift+მარცხენა ან შუა: ტრიალი · Space+მარცხენა: გაწევა · ბორბალი: ზუმი · მარჯვენა+WASD: ფრენა · F: მონიშნულთან · Shift+A: დამატება",
+            "Shift+Left or middle button: orbit · Space+Left: pan · Wheel: zoom to cursor · Right button+WASD: fly · F: zoom to selection · Shift+A: add",
         )
     } else {
-        format!(
-            "Roads: {} · Objects: {} · Camera {} m up",
-            s.doc().roads.len(),
-            s.doc().items.len(),
-            cam_alt
+        pick(
+            lang,
+            "გახსნილი პროექტი არ არის · Ctrl+N: ახალი რუკა · Ctrl+O: გახსნა · Ctrl+,: პარამეტრები",
+            "No project open · Ctrl+N: New Map · Ctrl+O: Open Track · Ctrl+,: Settings",
         )
     };
 
-    let coord_str = if s.cursor_world[0].abs() > 0.01 || s.cursor_world[1].abs() > 0.01 {
+    let sb_info = if !s.tabs.has_open_tab() {
+        pick(lang, "რუკა არ არის გახსნილი", "No open map").to_string()
+    } else {
+        let cam_alt = s.camera_altitude_m();
+        if lang.is_ka() {
+            format!(
+                "გზები: {} · ობიექტები: {} · კამერა {} მ",
+                s.doc().roads.len(),
+                s.doc().items.len(),
+                cam_alt
+            )
+        } else {
+            format!(
+                "Roads: {} · Objects: {} · Camera {} m up",
+                s.doc().roads.len(),
+                s.doc().items.len(),
+                cam_alt
+            )
+        }
+    };
+
+    let coord_str = if s.tabs.has_open_tab()
+        && (s.cursor_world[0].abs() > 0.01 || s.cursor_world[1].abs() > 0.01)
+    {
         format!(
             "X {:.1} m · Y {:.1} m · Z {:.1} m",
             s.cursor_world[0], s.cursor_world[1], s.cursor_world[2]

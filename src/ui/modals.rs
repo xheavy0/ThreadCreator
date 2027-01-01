@@ -126,7 +126,8 @@ fn build_presets_modal(s: &EditorState) -> El {
                 .border(1.0, LINE_2)
                 .hover(CARD_2)
                 .cursor(Cursor::Pointer)
-                .on_press(move |st: &mut EditorState| {
+                .on_press(move |st: &mut EditorState, tx: &mut Tx| {
+                    tx.instant();
                     st.load_preset(id, "", None);
                 })
                 .child(
@@ -242,13 +243,19 @@ fn build_new_map_modal(s: &EditorState) -> El {
                     st.modal = ActiveModal::None;
                 }))
                 .child(primary_btn("nm-create", pick(lang, "შექმნა", "Create Map"), |st| {
-                    let name = st.new_map_name.text.trim().to_string();
+                    let raw_name = st.new_map_name.text.trim().to_string();
+                    let name = if raw_name.is_empty() {
+                        st.tabs.free_name("Untitled Map")
+                    } else {
+                        raw_name
+                    };
                     let w = st.new_map_w.text.trim().parse::<f64>().unwrap_or(600.0).clamp(40.0, 4000.0);
                     let h = st.new_map_h.text.trim().parse::<f64>().unwrap_or(600.0).clamp(40.0, 4000.0);
-                    let preset = if st.new_map_mode == "arena" { "blank_arena" } else { "blank" };
-                    st.load_preset(preset, &name, Some(MapSize { w, h }));
-                    st.doc_mut().mode = st.new_map_mode.clone();
-                    st.commit();
+                    let mut doc = crate::track::TrackDoc::blank(name.clone(), &st.new_map_mode);
+                    doc.size = Some(MapSize { w, h });
+                    st.open_new_tab(doc, None, true);
+                    st.modal = ActiveModal::None;
+                    st.toast("ok", name);
                 })),
         );
     modal_shell("modal-newmap", pick(lang, "ახალი რუკა", "New Map"), 460.0, body)
@@ -533,25 +540,6 @@ fn build_settings_modal(s: &EditorState, tab: SettingsTab) -> El {
                             .fill(BG)
                             .border(1.0, LINE_2)
                             .child(
-                                el().key("lang-ka")
-                                    .h(28.0)
-                                    .px(12.0)
-                                    .center()
-                                    .radius(5.0)
-                                    .fill(if lang.is_ka() { ACCENT } else { Color::TRANSPARENT })
-                                    .hover(if lang.is_ka() { ACCENT } else { HOVER })
-                                    .cursor(Cursor::Pointer)
-                                    .on_press(|st: &mut EditorState| {
-                                        st.lang = Lang::Ka;
-                                        st.persist_prefs();
-                                    })
-                                    .child(
-                                        text("ქართული")
-                                            .font(font_bold())
-                                            .color(if lang.is_ka() { ACCENT_INK } else { TEXT_2 }),
-                                    ),
-                            )
-                            .child(
                                 el().key("lang-en")
                                     .h(28.0)
                                     .px(12.0)
@@ -560,14 +548,37 @@ fn build_settings_modal(s: &EditorState, tab: SettingsTab) -> El {
                                     .fill(if !lang.is_ka() { ACCENT } else { Color::TRANSPARENT })
                                     .hover(if !lang.is_ka() { ACCENT } else { HOVER })
                                     .cursor(Cursor::Pointer)
-                                    .on_press(|st: &mut EditorState| {
+                                    .on_press(|st: &mut EditorState, tx: &mut Tx| {
+                                        tx.instant();
                                         st.lang = Lang::En;
+                                        st.lang_explicit = true;
                                         st.persist_prefs();
                                     })
                                     .child(
                                         text("English")
                                             .font(font_bold())
                                             .color(if !lang.is_ka() { ACCENT_INK } else { TEXT_2 }),
+                                    ),
+                            )
+                            .child(
+                                el().key("lang-ka")
+                                    .h(28.0)
+                                    .px(12.0)
+                                    .center()
+                                    .radius(5.0)
+                                    .fill(if lang.is_ka() { ACCENT } else { Color::TRANSPARENT })
+                                    .hover(if lang.is_ka() { ACCENT } else { HOVER })
+                                    .cursor(Cursor::Pointer)
+                                    .on_press(|st: &mut EditorState, tx: &mut Tx| {
+                                        tx.instant();
+                                        st.lang = Lang::Ka;
+                                        st.lang_explicit = true;
+                                        st.persist_prefs();
+                                    })
+                                    .child(
+                                        text("ქართული")
+                                            .font(font_bold())
+                                            .color(if lang.is_ka() { ACCENT_INK } else { TEXT_2 }),
                                     ),
                             ),
                     ),
@@ -1316,15 +1327,19 @@ fn build_unsaved_close_modal(s: &EditorState, tab_idx: usize) -> El {
                         .border(1.0, ERR_BORDER)
                         .hover(rgba_u8(255, 107, 107, 0.24))
                         .cursor(Cursor::Pointer)
-                        .on_press(move |st: &mut EditorState| {
-                            st.tabs.close_tab(tab_idx);
-                            st.modal = ActiveModal::None;
-                            st.sync_map_text_fields();
-                            st.mark_dirty_all();
-                            st.fit_view();
+                        .on_press(move |st: &mut EditorState, tx: &mut Tx| {
+                            tx.instant();
+                            st.force_close_tab(tab_idx);
                         })
                         .child(text(pick(lang, "დახურვა შეუნახავად", "Discard & Close")).font(font_bold()).color(ERR_TXT)),
-                ),
+                )
+                .child(primary_btn(
+                    "uc-save-close",
+                    pick(lang, "შენახვა და დახურვა", "Save & Close"),
+                    move |st: &mut EditorState| {
+                        st.save_and_close_tab(tab_idx);
+                    },
+                )),
         );
-    modal_shell("modal-unsaved", pick(lang, "შეუნახავი ცვლილებები", "Unsaved Changes"), 440.0, body)
+    modal_shell("modal-unsaved", pick(lang, "შეუნახავი ცვლილებები", "Unsaved Changes"), 480.0, body)
 }

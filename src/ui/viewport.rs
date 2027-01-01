@@ -6,7 +6,7 @@
 //! - Bottom-right Vertical 7-button View Stack (`2D`, `+`, `−`, Pan, Ortho, Quad, Fit)
 //! - Bottom draggable splitter + #111214 Elevation Profile Strip
 
-use crate::editor::{EditorState, SymMode, ViewportDrag};
+use crate::editor::{ActiveModal, EditorState, SymMode, ViewportDrag};
 use crate::gpu_renderer::{SLOT_MAIN, SLOT_QUAD_0, SLOT_QUAD_1, SLOT_QUAD_2, SLOT_QUAD_3, SLOT_VIEWFINDER};
 use crate::i18n::pick;
 use crate::icons::{
@@ -19,7 +19,7 @@ use crate::theme::{
     rgb, rgba_u8, ACCENT, ACCENT_BORDER, ACCENT_INK, ACCENT_SOFT, AMBER,
     BG, BG_1, BG_2, CARD_2, CYAN, HOVER, LINE, LINE_2, LINE_3, TEXT, TEXT_2, TEXT_3, WHITE,
 };
-use crate::ui::font_xs;
+use crate::ui::{font_sm, font_title, font_xs, primary_btn, studio_btn};
 use crate::viewport2d::{build_axes_triad, build_viewport_overlay, GizmoSpace, OverlayInput};
 use rune::{
     canvas, col, effect, el, icon, row, text, Color, Cursor, El, Icon, Phase, PointerButton,
@@ -28,6 +28,9 @@ use rune::{
 use std::f64::consts::PI;
 
 pub fn build_center(s: &EditorState) -> El {
+    if !s.tabs.has_open_tab() {
+        return build_empty_workspace(s);
+    }
     let mut center = col()
         .key("center-col")
         .grow(1.0)
@@ -42,6 +45,88 @@ pub fn build_center(s: &EditorState) -> El {
             .child(build_elevation_strip(s));
     }
     center
+}
+
+fn build_empty_workspace(s: &EditorState) -> El {
+    let lang = s.lang;
+    let mut card = col()
+        .key("empty-start-card")
+        .w(440.0)
+        .padding(28.0)
+        .gap(16.0)
+        .items_center()
+        .radius(12.0)
+        .fill(BG_1)
+        .border(1.0, LINE_2);
+
+    if let Some(px) = &s.logo_pixels {
+        card = card.child(
+            el().size(48.0, 48.0)
+                .radius(11.0)
+                .border(1.0, LINE_2)
+                .pixels(px),
+        );
+    }
+
+    card = card
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(text("ThreadCreator").font(font_title()).color(TEXT))
+                .child(
+                    text(pick(
+                        lang,
+                        "გახსნილი რუკის პროექტი არ არის. შექმენი ახალი რუკა ან გახსენი არსებული ფაილი.",
+                        "No map project is open. Create a new map or open an existing track file.",
+                    ))
+                    .font(font_sm())
+                    .color(TEXT_3)
+                    .align(rune::Align::Center)
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(primary_btn(
+                    "empty-new-map",
+                    pick(lang, "+ ახალი რუკა", "+ New Map"),
+                    |st| st.modal = ActiveModal::NewMap,
+                ))
+                .child(studio_btn(
+                    "empty-open",
+                    pick(lang, "გახსნა...", "Open Track..."),
+                    false,
+                    |st| st.trigger_open_dialog(),
+                ))
+                .child(studio_btn(
+                    "empty-presets",
+                    pick(lang, "პრესეტები", "Presets"),
+                    false,
+                    |st| st.modal = ActiveModal::Presets,
+                )),
+        )
+        .child(
+            text(pick(
+                lang,
+                "Ctrl+N ახალი რუკა · Ctrl+O გახსნა · Ctrl+, პარამეტრები",
+                "Ctrl+N New Map · Ctrl+O Open Track · Ctrl+, Settings",
+            ))
+            .font(font_xs())
+            .color(TEXT_3),
+        );
+
+    el().key("center-empty")
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .center()
+        .fill(BG)
+        .child(card)
 }
 
 fn build_viewport(s: &EditorState) -> El {

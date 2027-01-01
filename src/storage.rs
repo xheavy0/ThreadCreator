@@ -24,7 +24,7 @@ pub struct AppPrefs {
 impl Default for AppPrefs {
     fn default() -> Self {
         Self {
-            lang: "ka".to_string(),
+            lang: "en".to_string(),
             view_3d: true,
             sidebar_hidden: false,
             inspector_hidden: false,
@@ -72,7 +72,7 @@ impl Storage {
         };
         let mut prefs: AppPrefs = serde_json::from_str(&raw).unwrap_or_default();
         if prefs.lang != "ka" && prefs.lang != "en" {
-            prefs.lang = "ka".to_string();
+            prefs.lang = "en".to_string();
         }
         prefs.profile_height = prefs.profile_height.clamp(72, 460);
         prefs.recent_files.retain(|p| Path::new(p).is_file());
@@ -174,6 +174,13 @@ pub fn load_autosave() -> Option<String> {
 pub fn save_autosave(json: &str) -> Result<(), String> {
     let st = Storage::open()?;
     st.save_autosave(json)
+}
+
+pub fn clear_autosave() {
+    if let Ok(st) = Storage::open() {
+        let _ = fs::remove_file(st.autosave_path());
+        let _ = fs::remove_file(st.dir.join("tabs.json"));
+    }
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {

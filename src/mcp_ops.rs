@@ -65,6 +65,25 @@ fn id_set(v: Option<&Value>) -> HashSet<u64> {
 }
 
 fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> Result<Value, String> {
+    // Automatically open a blank map tab when an AI agent mutates an empty workspace.
+    if !st.tabs.has_open_tab()
+        && matches!(
+            op,
+            "track_add_road"
+                | "track_add_objects"
+                | "track_update_objects"
+                | "track_edit_road"
+                | "track_arrange_objects"
+                | "track_scatter_traps"
+                | "track_remove_objects"
+                | "track_set_view"
+        )
+    {
+        st.tabs.ensure_open_tab("Untitled Map", "arena");
+        st.sync_map_text_fields();
+        st.mark_dirty_all();
+    }
+
     match op {
         "track_get_state" => {
             let doc = st.doc().clone();
@@ -93,9 +112,10 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                 .collect();
             let bounds = doc_bounds(&doc, &mut st.cache);
             let outside = outside_map_ids(&doc, &mut st.cache);
-            let tab = st.tabs.active();
+            let tab = st.tabs.active_opt();
             let sel_id = st.selected.first().map(|o| o.id());
             Ok(json!({
+                "hasOpenProject": tab.is_some(),
                 "name": doc.name,
                 "mode": doc.mode,
                 "mood": doc.mood,
@@ -103,10 +123,10 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                 "weather": doc.weather,
                 "laps": doc.laps,
                 "viewMode": if st.is_3d { "3d" } else { "2d" },
-                "filePath": tab.file_path,
+                "filePath": tab.and_then(|t| t.file_path.clone()),
                 "unsavedChanges": st.tabs.is_dirty(),
-                "undoSteps": tab.hist.len(),
-                "redoSteps": tab.fut.len(),
+                "undoSteps": tab.map(|t| t.hist.len()).unwrap_or(0),
+                "redoSteps": tab.map(|t| t.fut.len()).unwrap_or(0),
                 "openProjects": st.tabs.names(),
                 "selectedId": sel_id,
                 "roads": roads,
@@ -718,13 +738,13 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                 st.mark_dirty_all();
                 st.sync_map_text_fields();
             }
-            let tab = st.tabs.active();
+            let tab = st.tabs.active_opt();
             Ok(json!({
                 "ok": true,
                 "action": action,
                 "steps": done,
-                "undoSteps": tab.hist.len(),
-                "redoSteps": tab.fut.len(),
+                "undoSteps": tab.map(|t| t.hist.len()).unwrap_or(0),
+                "redoSteps": tab.map(|t| t.fut.len()).unwrap_or(0),
                 "name": st.doc().name,
                 "roads": st.doc().roads.len(),
                 "items": st.doc().items.len(),

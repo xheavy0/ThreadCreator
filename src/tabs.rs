@@ -1,4 +1,4 @@
-//! Multi-tab project management with per-tab undo/redo stacks, dirty state, and session persistence.
+//! Multi-tab project management with per-tab undo/redo stacks, dirty state, zero-tab support, and session persistence.
 
 use crate::track::TrackDoc;
 use serde::{Deserialize, Serialize};
@@ -67,41 +67,74 @@ pub struct TabManager {
     pub tabs: Vec<ProjectTab>,
     pub active_idx: usize,
     next_id: u64,
+    blank_fallback: TrackDoc,
 }
 
 const MAX_HISTORY: usize = 60;
 
 impl TabManager {
+    pub fn empty() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active_idx: 0,
+            next_id: 1,
+            blank_fallback: TrackDoc::blank("Untitled Map", "racing"),
+        }
+    }
+
     pub fn new(initial: TrackDoc, file_path: Option<String>, clean: bool) -> Self {
         Self {
             tabs: vec![ProjectTab::new(1, initial, file_path, clean)],
             active_idx: 0,
             next_id: 2,
+            blank_fallback: TrackDoc::blank("Untitled Map", "racing"),
         }
     }
 
-    pub fn active(&self) -> &ProjectTab {
-        &self.tabs[self.active_idx]
+    pub fn has_open_tab(&self) -> bool {
+        !self.tabs.is_empty()
     }
 
-    pub fn active_mut(&mut self) -> &mut ProjectTab {
-        &mut self.tabs[self.active_idx]
+    pub fn active_opt(&self) -> Option<&ProjectTab> {
+        self.tabs.get(self.active_idx)
+    }
+
+    pub fn active_mut_opt(&mut self) -> Option<&mut ProjectTab> {
+        self.tabs.get_mut(self.active_idx)
+    }
+
+    pub fn ensure_open_tab(&mut self, name: &str, mode: &str) {
+        if self.tabs.is_empty() {
+            let id = self.next_id;
+            self.next_id += 1;
+            self.tabs.push(ProjectTab::new(id, TrackDoc::blank(name, mode), None, true));
+            self.active_idx = 0;
+        }
     }
 
     pub fn doc(&self) -> &TrackDoc {
-        &self.tabs[self.active_idx].doc
+        self.tabs
+            .get(self.active_idx)
+            .map(|t| &t.doc)
+            .unwrap_or(&self.blank_fallback)
     }
 
     pub fn doc_mut(&mut self) -> &mut TrackDoc {
-        &mut self.tabs[self.active_idx].doc
+        if let Some(tab) = self.tabs.get_mut(self.active_idx) {
+            &mut tab.doc
+        } else {
+            &mut self.blank_fallback
+        }
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.tabs[self.active_idx].is_dirty()
+        self.active_opt().map(|t| t.is_dirty()).unwrap_or(false)
     }
 
     pub fn commit(&mut self) {
-        let tab = &mut self.tabs[self.active_idx];
+        let Some(tab) = self.tabs.get_mut(self.active_idx) else {
+            return;
+        };
         let snap = tab.doc.to_json_string();
         if snap != tab.last_snapshot {
             let prev = std::mem::replace(&mut tab.last_snapshot, snap);
@@ -117,7 +150,9 @@ impl TabManager {
     }
 
     pub fn undo(&mut self) -> bool {
-        let tab = &mut self.tabs[self.active_idx];
+        let Some(tab) = self.tabs.get_mut(self.active_idx) else {
+            return false;
+        };
         let Some(prev) = tab.hist.pop() else {
             return false;
         };
@@ -135,7 +170,9 @@ impl TabManager {
     }
 
     pub fn redo(&mut self) -> bool {
-        let tab = &mut self.tabs[self.active_idx];
+        let Some(tab) = self.tabs.get_mut(self.active_idx) else {
+            return false;
+        };
         let Some(next) = tab.fut.pop() else {
             return false;
         };
@@ -153,6 +190,10 @@ impl TabManager {
     }
 
     pub fn replace_doc(&mut self, doc: TrackDoc, mark_clean: bool) {
+        if self.tabs.is_empty() {
+            self.open(doc, None, mark_clean, true);
+            return;
+        }
         let tab = &mut self.tabs[self.active_idx];
         let prev = tab.last_snapshot.clone();
         let snap = doc.to_json_string();
@@ -183,11 +224,13 @@ impl TabManager {
     }
 
     pub fn close_tab(&mut self, idx: usize) {
-        self.close_force(idx, "Untitled Map");
+        self.close_force(idx);
     }
 
     pub fn mark_saved(&mut self, file_path: Option<String>) {
-        let tab = &mut self.tabs[self.active_idx];
+        let Some(tab) = self.tabs.get_mut(self.active_idx) else {
+            return;
+        };
         if let Some(p) = file_path {
             tab.file_path = Some(p);
         }
@@ -228,6 +271,11 @@ impl TabManager {
         let id = self.next_id;
         self.next_id += 1;
         let tab = ProjectTab::new(id, doc, file_path, clean);
+        if self.tabs.is_empty() {
+            self.tabs.push(tab);
+            self.active_idx = 0;
+            return 0;
+        }
         let cur = &self.tabs[self.active_idx];
         if !always_new && cur.is_empty() && cur.hist.is_empty() && cur.file_path.is_none() {
             self.tabs[self.active_idx] = tab;
@@ -239,19 +287,14 @@ impl TabManager {
         pos
     }
 
-    pub fn close_force(&mut self, idx: usize, fallback_name: &str) {
+    pub fn close_force(&mut self, idx: usize) {
         if idx >= self.tabs.len() {
             return;
         }
-        if self.tabs.len() == 1 {
-            let id = self.next_id;
-            self.next_id += 1;
-            self.tabs[0] = ProjectTab::new(id, TrackDoc::blank(fallback_name, "racing"), None, true);
-            self.active_idx = 0;
-            return;
-        }
         self.tabs.remove(idx);
-        if self.active_idx >= self.tabs.len() {
+        if self.tabs.is_empty() {
+            self.active_idx = 0;
+        } else if self.active_idx >= self.tabs.len() {
             self.active_idx = self.tabs.len() - 1;
         } else if idx < self.active_idx {
             self.active_idx -= 1;
@@ -279,6 +322,9 @@ impl TabManager {
     }
 
     pub fn serialize_tabs(&self) -> String {
+        if self.tabs.is_empty() {
+            return serde_json::to_string(&PersistedTabs { v: 1, on: 0, list: Vec::new() }).unwrap_or_default();
+        }
         let list: Vec<PersistedTabEntry> = self
             .tabs
             .iter()
@@ -301,6 +347,9 @@ impl TabManager {
     }
 
     pub fn restore_tabs(&mut self, raw: &str) {
+        if self.tabs.is_empty() {
+            return;
+        }
         let Ok(parsed) = serde_json::from_str::<PersistedTabs>(raw) else { return };
         if parsed.list.len() <= 1 || parsed.list.get(parsed.on).and_then(|e| e.on) != Some(1) {
             return;
@@ -332,5 +381,28 @@ impl TabManager {
             .enumerate()
             .map(|(i, t)| serde_json::json!({ "id": t.id, "name": t.doc.name, "active": i == self.active_idx }))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_manager_and_closing_last_tab_returns_empty() {
+        let mut tm = TabManager::empty();
+        assert!(!tm.has_open_tab());
+        assert!(!tm.is_dirty());
+        assert!(!tm.undo());
+
+        tm.open(TrackDoc::blank("Arena 1", "arena"), None, true, true);
+        assert!(tm.has_open_tab());
+        assert_eq!(tm.tabs.len(), 1);
+        assert_eq!(tm.doc().name, "Arena 1");
+
+        tm.close_tab(0);
+        assert!(!tm.has_open_tab());
+        assert!(tm.tabs.is_empty());
+        assert_eq!(tm.active_idx, 0);
     }
 }

@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 
 const SERVER_NAME = 'threadtrack';
-const SERVER_VERSION = '0.3.0';
+const SERVER_VERSION = '0.3.1';
 const SESSION_ID = crypto.randomBytes(8).toString('hex');
 const BRIDGE_CFG = path.join(os.homedir(), '.threadtrack', 'bridge.json');
 

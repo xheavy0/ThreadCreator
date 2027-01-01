@@ -61,6 +61,32 @@ pub fn build_dock(s: &EditorState) -> El {
 
 fn build_outliner(s: &EditorState) -> El {
     let lang = s.lang;
+    if !s.tabs.has_open_tab() {
+        return col()
+            .key("outliner")
+            .w_full()
+            .h(s.outliner_h)
+            .child(
+                row()
+                    .w_full()
+                    .h(32.0)
+                    .px(12.0)
+                    .items_center()
+                    .child(text(pick(lang, "სცენა", "Scene")).font(font_bold()).color(TEXT_2).grow(1.0))
+                    .child(text("0").font(font_xs()).color(TEXT_3)),
+            )
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .center()
+                    .px(16.0)
+                    .child(
+                        text(pick(lang, "გახსნილი პროექტი არ არის", "No open project"))
+                            .font(font_xs())
+                            .color(TEXT_3),
+                    ),
+            );
+    }
     let q = s.outliner_search.text.trim().to_lowercase();
     let total_count = s.doc().roads.len() + s.doc().items.len();
 
@@ -526,9 +552,27 @@ fn build_inspector(s: &EditorState) -> El {
         .padding(11.0)
         .gap(8.0)
         .scroll(ScrollSpec::default())
-        .child(match s.dock_tab {
-            DockTab::Props => build_props_tab(s),
-            DockTab::Map => build_map_tab(s),
+        .child(if !s.tabs.has_open_tab() {
+            col()
+                .w_full()
+                .min_w(0.0)
+                .pt(12.0)
+                .child(
+                    text(pick(
+                        lang,
+                        "შექმენი ან გახსენი რუკის პროექტი თვისებების რედაქტირებისთვის.",
+                        "Create or open a map project to edit properties.",
+                    ))
+                    .font(font_xs())
+                    .color(TEXT_3)
+                    .w_full()
+                    .wrap(),
+                )
+        } else {
+            match s.dock_tab {
+                DockTab::Props => build_props_tab(s),
+                DockTab::Map => build_map_tab(s),
+            }
         });
 
     col()

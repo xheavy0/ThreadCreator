@@ -69,8 +69,6 @@ ThreadCreator/
 ├── mcp/
 │   ├── threadtrack_mcp.mjs    # Zero-dependency Node.js stdio MCP server
 │   └── SKILL.md               # Embedded AI agent level-design skill prompt
-├── data/
-│   └── default_track.json     # Embedded starter track/level document
 ├── icons/                     # Desktop application icons
 └── docs/                      # README demo media and preview screenshots
 ```

@@ -41,7 +41,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::f64::consts::PI;
 use std::sync::{mpsc, Arc};
 
-const DEFAULT_TRACK_JSON: &str = include_str!("../data/default_track.json");
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +182,8 @@ pub struct EditorState {
     pub waker: Option<Waker>,
 
     pub lang: Lang,
+    pub lang_explicit: bool,
+    pub pending_close_after_save: Option<usize>,
     pub is_3d: bool,
     pub quad_view: bool,
     pub show_grid: bool,
@@ -303,15 +304,21 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(mcp: Arc<McpBridge>) -> Self {
-        let mut prefs_lang = Lang::En;
         let prefs = storage::load_prefs();
-        if prefs.get("lang").and_then(|v| v.as_str()) == Some("ka") {
-            prefs_lang = Lang::Ka;
-        }
+        let lang_explicit = prefs
+            .get("lang_explicit")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let prefs_lang = if lang_explicit
+            && prefs.get("lang").and_then(|v| v.as_str()) == Some("ka")
+        {
+            Lang::Ka
+        } else {
+            Lang::En
+        };
 
-        // Load saved track or embedded default_track.json
-        let (doc, file_path) = Self::load_initial_doc(prefs_lang);
-        let tabs = TabManager::new(doc, file_path, true);
+        // Start cleanly with no auto-loaded demo map; user creates or opens a project tab.
+        let tabs = TabManager::empty();
 
         let mut slot_tool = HashMap::new();
         for sl in TOOL_SLOTS {
@@ -343,7 +350,7 @@ impl EditorState {
 
         let logo_pixels = decode_png_to_pixels(LOGO_PNG);
 
-        let mut st = Self {
+        let st = Self {
             tabs,
             cache: GeoCache::default(),
             scene: Scene3D::new(),
@@ -354,6 +361,8 @@ impl EditorState {
             waker: None,
 
             lang: prefs_lang,
+            lang_explicit,
+            pending_close_after_save: None,
             is_3d: true,
             quad_view: false,
             show_grid: prefs.get("show_grid").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -465,26 +474,78 @@ impl EditorState {
             snapshot_queue: VecDeque::new(),
             logo_pixels,
         };
-        st.sync_map_text_fields();
-        st.fit_view();
-        st.sync_scene_for_gpu();
         st
     }
 
-    fn load_initial_doc(lang: Lang) -> (TrackDoc, Option<String>) {
-        if let Some(raw) = storage::load_autosave() {
-            if let Ok((doc, _)) = TrackDoc::from_json_str(&raw) {
-                return (doc, None);
+    pub fn open_new_tab(&mut self, doc: TrackDoc, file_path: Option<String>, clean: bool) {
+        self.tabs.open(doc, file_path, clean, true);
+        self.selected.clear();
+        self.point_edit_road = None;
+        self.psel.clear();
+        self.drag = None;
+        self.live_road = None;
+        self.live_pts.clear();
+        self.ruler_pts = None;
+        self.active_cam_id = None;
+        self.pilot_cam = false;
+        self.sync_map_text_fields();
+        self.mark_dirty_all();
+        self.fit_view();
+    }
+
+    pub fn request_close_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.tabs.len() {
+            return;
+        }
+        if self.tabs.tabs[idx].doc_snapshot_dirty() {
+            self.modal = ActiveModal::UnsavedClose(idx);
+        } else {
+            self.force_close_tab(idx);
+        }
+    }
+
+    pub fn force_close_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.tabs.len() {
+            return;
+        }
+        self.tabs.close_tab(idx);
+        self.modal = ActiveModal::None;
+        self.pending_close_after_save = None;
+        self.selected.clear();
+        self.point_edit_road = None;
+        self.psel.clear();
+        self.welds_cache.clear();
+        self.hovered_place = None;
+        self.drag = None;
+        self.live_road = None;
+        self.live_pts.clear();
+        self.ruler_pts = None;
+        self.active_cam_id = None;
+        self.pilot_cam = false;
+        self.axis_lock = None;
+        if self.tabs.has_open_tab() {
+            self.sync_map_text_fields();
+            self.mark_dirty_all();
+            self.fit_view();
+        } else {
+            self.cache.clear();
+            self.scene.mark_all_dirty();
+            self.map_name_edit = TextEdit::default();
+            self.status_msg.clear();
+            if !rune::is_headless() {
+                storage::clear_autosave();
             }
         }
-        if let Ok((doc, _)) = TrackDoc::from_json_str(DEFAULT_TRACK_JSON) {
-            return (doc, None);
+    }
+
+    pub fn save_and_close_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.tabs.len() {
+            return;
         }
-        let val = build_preset("coliseum", lang, "");
-        let doc = crate::track::normalize_doc_value(val, false)
-            .map(|(d, _)| d)
-            .unwrap_or_else(|_| TrackDoc::blank("ThreadCreator", "arena"));
-        (doc, None)
+        self.tabs.switch(idx);
+        self.pending_close_after_save = Some(idx);
+        self.modal = ActiveModal::None;
+        self.trigger_save(false);
     }
 
     pub fn doc(&self) -> &TrackDoc {
@@ -521,19 +582,27 @@ impl EditorState {
     }
 
     pub fn commit(&mut self) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         self.tabs.commit();
         self.cache.clear();
         let doc = self.doc().clone();
         self.cache.ensure_all(&doc);
         self.scene.mark_all_dirty();
         self.refresh_welds();
-        let json = self.tabs.active().last_snapshot.clone();
-        let _ = self.autosave_tx.send(json);
+        if let Some(tab) = self.tabs.active_opt() {
+            let _ = self.autosave_tx.send(tab.last_snapshot.clone());
+        }
     }
 
     pub fn persist_prefs(&self) {
+        if rune::is_headless() {
+            return;
+        }
         let prefs = json!({
             "lang": self.lang.as_str(),
+            "lang_explicit": self.lang_explicit,
             "keys": self.keys.export_overrides_value(),
             "show_grid": self.show_grid,
             "show_labels": self.show_labels,
@@ -897,27 +966,28 @@ impl EditorState {
     }
 
     pub fn load_preset(&mut self, preset_id: &str, custom_name: &str, map_size: Option<MapSize>) {
-        let mut doc = if preset_id == "cyberlands" {
-            TrackDoc::from_json_str(DEFAULT_TRACK_JSON)
-                .map(|(d, _)| d)
-                .unwrap_or_else(|_| TrackDoc::blank("CyberLands", "racing"))
-        } else {
-            let val = build_preset(preset_id, self.lang, custom_name);
-            crate::track::normalize_doc_value(val, false)
-                .map(|(d, _)| d)
-                .unwrap_or_else(|_| TrackDoc::blank("New Map", "arena"))
-        };
+        let is_blank = preset_id == "blank" || preset_id == "blank_arena";
+        let resolved = if preset_id == "cyberlands" { "derby" } else { preset_id };
+        let val = build_preset(resolved, self.lang, custom_name);
+        let mut doc = crate::track::normalize_doc_value(val, false)
+            .map(|(d, _)| d)
+            .unwrap_or_else(|_| TrackDoc::blank("New Map", "arena"));
         if !custom_name.is_empty() {
             doc.name = custom_name.to_string();
         }
         if let Some(sz) = map_size {
             doc.size = Some(sz);
         }
-        self.tabs.active_mut().file_path = None;
-        self.tabs.replace_doc(doc, false);
+        self.tabs.open(doc, None, is_blank, is_blank);
         self.selected.clear();
         self.point_edit_road = None;
         self.psel.clear();
+        self.drag = None;
+        self.live_road = None;
+        self.live_pts.clear();
+        self.ruler_pts = None;
+        self.active_cam_id = None;
+        self.pilot_cam = false;
         self.sync_map_text_fields();
         self.mark_dirty_all();
         self.fit_view();
@@ -1074,10 +1144,17 @@ impl EditorState {
     }
 
     pub fn trigger_save(&mut self, force_as: bool) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         let content = self.doc().to_json_string();
         let name = self.doc().name.clone();
         let lang = self.lang.as_str().to_string();
-        let existing = if force_as { None } else { self.tabs.active().file_path.clone() };
+        let existing = if force_as {
+            None
+        } else {
+            self.tabs.active_opt().and_then(|t| t.file_path.clone())
+        };
         let tx = self.bg_tx.clone();
         let waker = self.waker.clone();
         std::thread::spawn(move || {
@@ -1102,6 +1179,9 @@ impl EditorState {
     }
 
     pub fn trigger_export_png(&mut self) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         let (stx, srx) = mpsc::channel();
         let w = (self.viewport_rect[2] as u32).clamp(640, 2560);
         let h = (self.viewport_rect[3] as u32).clamp(400, 1440);
@@ -1143,6 +1223,9 @@ impl EditorState {
     }
 
     pub fn trigger_export_obj(&mut self) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         self.sync_scene_for_gpu();
         let obj = buffers_to_obj(
             self.scene.land_f32_slice(),
@@ -1177,6 +1260,9 @@ impl EditorState {
     }
 
     pub fn trigger_export_ai_pack(&mut self) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         self.sync_scene_for_gpu();
         let blueprint_md = self.build_blueprint_md();
         let doc = self.doc().clone();
@@ -2575,11 +2661,9 @@ impl EditorState {
             "file.open" | "open" => self.trigger_open_dialog(),
             "file.new" | "newMap" => self.modal = ActiveModal::NewMap,
             "file.add" | "newTab" => {
-                let d = TrackDoc::blank(format!("Untitled {}", self.tabs.tabs.len() + 1), "arena");
-                self.tabs.add_tab(d, None);
-                self.sync_map_text_fields();
-                self.mark_dirty_all();
-                self.fit_view();
+                let name = self.tabs.free_name("Untitled Map");
+                let d = TrackDoc::blank(name, "arena");
+                self.open_new_tab(d, None, true);
             }
             "file.next" => {
                 if self.tabs.step(1) {
@@ -2598,16 +2682,9 @@ impl EditorState {
                 }
             }
             "file.close" => {
-                let idx = self.tabs.active_idx;
-                if self.tabs.tabs.len() > 1 {
-                    if self.tabs.is_dirty() {
-                        self.modal = ActiveModal::UnsavedClose(idx);
-                    } else {
-                        self.tabs.close_tab(idx);
-                        self.sync_map_text_fields();
-                        self.mark_dirty_all();
-                        self.fit_view();
-                    }
+                if self.tabs.has_open_tab() {
+                    let idx = self.tabs.active_idx;
+                    self.request_close_tab(idx);
                 }
             }
             "edit.del" | "del" => self.delete_selected(),
@@ -2805,6 +2882,9 @@ impl EditorState {
                 BgResult::SavedTrack { path } => {
                     self.tabs.mark_saved(Some(path.clone()));
                     self.toast("ok", format!("Saved {path}"));
+                    if let Some(idx) = self.pending_close_after_save.take() {
+                        self.force_close_tab(idx);
+                    }
                 }
                 BgResult::ExportedPng { path } => self.toast("ok", format!("PNG: {path}")),
                 BgResult::ExportedObj { path } => self.toast("ok", format!("OBJ: {path}")),
@@ -2888,13 +2968,17 @@ impl EditorState {
         }
 
         // 6. Keep animating when weather VFX is active
-        if self.doc().weather != "clear" {
+        if self.tabs.has_open_tab() && self.doc().weather != "clear" {
             changed = true;
         }
 
         // Keep window title in sync without redundant allocations or Win32 calls
-        let dirty_mark = if self.tabs.is_dirty() { " •" } else { "" };
-        let wanted_title = format!("ThreadCreator — {}{dirty_mark}", self.doc().name);
+        let wanted_title = if self.tabs.has_open_tab() {
+            let dirty_mark = if self.tabs.is_dirty() { " •" } else { "" };
+            format!("ThreadCreator — {}{dirty_mark}", self.doc().name)
+        } else {
+            "ThreadCreator".to_string()
+        };
         if wanted_title != self.last_window_title {
             self.last_window_title = wanted_title.clone();
             tx.set_title(wanted_title);
@@ -2906,6 +2990,9 @@ impl EditorState {
 
 impl Render3DState for EditorState {
     fn sync_scene_for_gpu(&mut self) {
+        if !self.tabs.has_open_tab() {
+            return;
+        }
         let doc = self.doc().clone();
         let dragging = self.drag.is_some() || self.strip.is_dragging();
         let live = self.live_road.clone();
@@ -2936,6 +3023,9 @@ impl Render3DState for EditorState {
 
     fn active_3d_slots(&self) -> Vec<SlotViewSpec> {
         let mut out = Vec::new();
+        if !self.tabs.has_open_tab() {
+            return out;
+        }
         if self.is_3d {
             if self.quad_view {
                 let poses = self.quad_poses();
@@ -3000,7 +3090,7 @@ impl Render3DState for EditorState {
     }
 
     fn is_animating_3d(&self) -> bool {
-        self.doc().weather != "clear"
+        (self.tabs.has_open_tab() && self.doc().weather != "clear")
             || !self.snapshot_queue.is_empty()
             || matches!(self.drag, Some(ViewportDrag::Orbit { .. })) && !self.fly_keys.is_empty()
     }
