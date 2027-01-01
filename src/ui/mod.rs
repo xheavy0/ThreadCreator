@@ -693,6 +693,42 @@ fn build_optbar(s: &EditorState) -> El {
                     .child(text(format!("{:.0}m", s.road_w)).font(font_xs()).color(TEXT))
                     .child(studio_btn("opt-rw-inc", "W+", false, |st| st.road_w = (st.road_w + 2.0).min(80.0)))
                     .child(studio_btn("opt-rclosed", pick(lang, "ჩაკეტილი", "Loop"), s.road_closed, |st| st.road_closed = !st.road_closed));
+                if matches!(s.tool.as_str(), "ang" | "arc") {
+                    ctx_row = ctx_row
+                        .child(text(pick(lang, "კუთხე:", "Angle:")).font(font_xs()).color(TEXT_3))
+                        .child(cycle_btn("opt-astep", &format!("{:.0}°", s.ang_step), |st| {
+                            let l = [5.0, 15.0, 30.0, 45.0, 90.0];
+                            let i = l.iter().position(|v| *v == st.ang_step).unwrap_or(0);
+                            st.ang_step = l[(i + 1) % l.len()];
+                        }));
+                }
+                if s.tool == "arc" {
+                    ctx_row = ctx_row
+                        .child(studio_btn("opt-ar-dec", "R−", false, |st| st.arc_r = (st.arc_r - 5.0).max(5.0)))
+                        .child(text(format!("{:.0}m", s.arc_r)).font(font_xs()).color(TEXT))
+                        .child(studio_btn("opt-ar-inc", "R+", false, |st| st.arc_r = (st.arc_r + 5.0).min(300.0)));
+                }
+            }
+            "wid" => {
+                ctx_row = ctx_row
+                    .child(text(pick(lang, "სიგანე გაწევისას:", "Width when pulled:")).font(font_xs()).color(TEXT_3))
+                    .child(studio_btn("opt-wid-dec", "W−", false, |st| st.wid_w = (st.wid_w - 2.0).max(4.0)))
+                    .child(text(format!("{:.0}m", s.wid_w)).font(font_xs()).color(TEXT))
+                    .child(studio_btn("opt-wid-inc", "W+", false, |st| st.wid_w = (st.wid_w + 2.0).min(120.0)));
+            }
+            "erase" => {
+                ctx_row = ctx_row
+                    .child(studio_btn("opt-er-brush", pick(lang, "ფუნჯი", "Brush"), s.erase_brush, |st| {
+                        st.erase_brush = !st.erase_brush;
+                        st.clear_live();
+                    }));
+                if s.erase_brush {
+                    ctx_row = ctx_row
+                        .child(studio_btn("opt-er-dec", "R−", false, |st| st.erase_r = (st.erase_r - 5.0).max(5.0)))
+                        .child(text(format!("{:.0}m", s.erase_r)).font(font_xs()).color(TEXT))
+                        .child(studio_btn("opt-er-inc", "R+", false, |st| st.erase_r = (st.erase_r + 5.0).min(100.0)))
+                        .child(studio_btn("opt-er-roads", pick(lang, "გზებიც", "Roads too"), s.erase_roads, |st| st.erase_roads = !st.erase_roads));
+                }
             }
             "river" | "pool" => {
                 ctx_row = ctx_row

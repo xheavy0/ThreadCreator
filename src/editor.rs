@@ -8,6 +8,7 @@ use crate::commands::{
     pick_ref_image_dialog, save_key_script_dialog, save_track_dialog, save_track_direct,
     AiPackShot,
 };
+use crate::editor_tools::{PlaceRow, Stretch};
 use crate::gpu_renderer::{
     Render3DState, SlotViewSpec, SnapshotJob, SLOT_MAIN, SLOT_QUAD_0, SLOT_QUAD_1, SLOT_QUAD_2,
     SLOT_QUAD_3, SLOT_VIEWFINDER,
@@ -17,6 +18,7 @@ use crate::keys::{KeyCtx, KeyRegistry};
 use crate::mcp::{self, McpBridge};
 use crate::mesh3d::{CameraFrame, CameraPose, Scene3D};
 use crate::presets::build_preset;
+use crate::road_draw::Poly;
 use crate::road_geo::{
     arena_poly, build_geo, near_road, plaza_pts, pt_in_poly, r2, r4, resample_road,
     smooth_polyline, STEP, WATER_LOW,
@@ -31,7 +33,7 @@ use crate::road_ops::{
 use crate::storage;
 use crate::strip::StripState;
 use crate::tabs::TabManager;
-use crate::track::{MapSize, PlazaSpec, Road, RoadFeat, TrackDoc, TrackItem};
+use crate::track::{MapSize, PlazaSpec, Road, TrackDoc, TrackItem};
 use crate::viewport2d::{
     compute_gizmo_frame, hit_test_gizmo, GizmoHandle, GizmoMode, GizmoSpace, View2D,
 };
@@ -142,18 +144,23 @@ pub enum ViewportDrag {
         w0: [f64; 3],
         mover: MoverHandle,
         moved: bool,
+        /// Copies made for this drag: without a move they go away again.
+        copied: Vec<ObjRef>,
     },
     DragPoints {
         w0: [f64; 3],
         grabs: Vec<GrabEntry>,
         z_mode: bool,
         moved: bool,
+        /// Shift + a second middle point: without a move the road between both becomes straight.
+        line: Option<(Place, Place)>,
     },
     DrawFree {
         pts: Vec<[f64; 2]>,
         kind: String,
         closed: bool,
         fill: bool,
+        ext: Option<(u64, usize)>,
     },
     DrawBox {
         p0: [f64; 2],
@@ -169,6 +176,11 @@ pub enum ViewportDrag {
         last: [f64; 2],
         tool: String,
     },
+    Erase { last: [f64; 2], any: bool },
+    Stretch(Stretch),
+    Place(PlaceRow),
+    Circle { c: [f64; 2] },
+    Ball { a: [f64; 2] },
 }
 
 pub struct EditorState {
@@ -235,6 +247,12 @@ pub struct EditorState {
     pub esoft_r: f64,
     pub zsoft_r: f64,
     pub round_r: f64,
+    pub ang_step: f64,
+    pub arc_r: f64,
+    pub wid_w: f64,
+    pub erase_brush: bool,
+    pub erase_r: f64,
+    pub erase_roads: bool,
 
     // Selection & point-edit
     pub selected: Vec<ObjRef>,
@@ -242,7 +260,7 @@ pub struct EditorState {
     pub psel: Vec<Place>,
     pub welds_cache: HashSet<Place>,
     pub hovered_place: Option<Place>,
-    pub clipboard: Vec<TrackItem>,
+    pub clipboard: Option<(TrackDoc, Vec<ObjRef>)>,
 
     // Camera & viewport geometry
     pub pose: CameraPose,
@@ -262,6 +280,9 @@ pub struct EditorState {
     pub drag: Option<ViewportDrag>,
     pub live_road: Option<Road>,
     pub live_pts: Vec<[f64; 2]>,
+    pub live_tag: Option<String>,
+    pub poly: Option<Poly>,
+    pub ball_start: Option<[f64; 2]>,
     pub ruler_pts: Option<([f64; 2], [f64; 2])>,
     pub splitter_drag_h0: Option<f32>,
     pub outliner_drag_h0: Option<f32>,
@@ -413,13 +434,19 @@ impl EditorState {
             esoft_r: 20.0,
             zsoft_r: 25.0,
             round_r: 28.0,
+            ang_step: 15.0,
+            arc_r: 30.0,
+            wid_w: 20.0,
+            erase_brush: false,
+            erase_r: 15.0,
+            erase_roads: false,
 
             selected: Vec::new(),
             point_edit_road: None,
             psel: Vec::new(),
             welds_cache: HashSet::new(),
             hovered_place: None,
-            clipboard: Vec::new(),
+            clipboard: None,
 
             pose: CameraPose { yaw: -PI / 2.0 + 0.36, pitch: 0.78, ..CameraPose::default() },
             active_cam_id: None,
@@ -438,6 +465,9 @@ impl EditorState {
             drag: None,
             live_road: None,
             live_pts: Vec::new(),
+            live_tag: None,
+            poly: None,
+            ball_start: None,
             ruler_pts: None,
             splitter_drag_h0: None,
             outliner_drag_h0: None,
@@ -484,7 +514,9 @@ impl EditorState {
         self.psel.clear();
         self.drag = None;
         self.live_road = None;
-        self.live_pts.clear();
+        self.poly = None;
+        self.ball_start = None;
+        self.clear_live();
         self.ruler_pts = None;
         self.active_cam_id = None;
         self.pilot_cam = false;
@@ -518,7 +550,9 @@ impl EditorState {
         self.hovered_place = None;
         self.drag = None;
         self.live_road = None;
-        self.live_pts.clear();
+        self.poly = None;
+        self.ball_start = None;
+        self.clear_live();
         self.ruler_pts = None;
         self.active_cam_id = None;
         self.pilot_cam = false;
@@ -575,6 +609,10 @@ impl EditorState {
     }
 
     pub fn mark_dirty_all(&mut self) {
+        // Another map or another state of it: a half-drawn road does not belong to it.
+        self.poly = None;
+        self.ball_start = None;
+        self.clear_live();
         self.cache.clear();
         let doc = self.doc().clone();
         self.cache.ensure_all(&doc);
@@ -669,6 +707,9 @@ impl EditorState {
     pub fn set_tool(&mut self, id: &str) {
         self.tool = id.to_string();
         self.pan_mode = false;
+        self.poly = None;
+        self.ball_start = None;
+        self.clear_live();
         self.open_flyout = None;
         self.add_popover_open = false;
         self.open_menu = None;
@@ -984,7 +1025,9 @@ impl EditorState {
         self.psel.clear();
         self.drag = None;
         self.live_road = None;
-        self.live_pts.clear();
+        self.poly = None;
+        self.ball_start = None;
+        self.clear_live();
         self.ruler_pts = None;
         self.active_cam_id = None;
         self.pilot_cam = false;
@@ -1068,45 +1111,8 @@ impl EditorState {
     }
 
     pub fn duplicate_selected(&mut self) {
-        if self.selected.is_empty() {
-            return;
-        }
-        let mut new_sel = Vec::new();
-        let cur = self.selected.clone();
-        for o in cur {
-            match o {
-                ObjRef::Item(id) => {
-                    if let Some(mut it) = self.doc().item(id).cloned() {
-                        it.id = self.doc_mut().nid();
-                        it.x = r2(it.x + 12.0);
-                        it.y = r2(it.y + 12.0);
-                        it.r = None;
-                        it.s = None;
-                        let nid = it.id;
-                        self.doc_mut().items.push(it);
-                        new_sel.push(ObjRef::Item(nid));
-                    }
-                }
-                ObjRef::Road(id) => {
-                    if let Some(mut r) = self.doc().road(id).cloned() {
-                        r.id = self.doc_mut().nid();
-                        r.name = format!("{} (copy)", r.name);
-                        for p in &mut r.pts {
-                            p[0] = r4(p[0] + 15.0);
-                            p[1] = r4(p[1] + 15.0);
-                        }
-                        for f in &mut r.feats {
-                            f.id = self.doc_mut().nid();
-                        }
-                        let nid = r.id;
-                        self.doc_mut().roads.push(r);
-                        new_sel.push(ObjRef::Road(nid));
-                    }
-                }
-            }
-        }
-        if !new_sel.is_empty() {
-            self.selected = new_sel;
+        let (src, set) = (self.doc().clone(), self.selected.clone());
+        if !self.paste_from(&src, &set, 15.0, 15.0).is_empty() {
             self.commit();
             self.sync_prop_text_fields();
         }
@@ -1450,6 +1456,16 @@ impl EditorState {
 
     pub fn on_viewport_hover(&mut self, sx: f32, sy: f32) {
         self.cursor_world = self.screen_to_world(sx, sy);
+        let [wx, wy, _] = self.cursor_world;
+        if self.poly.is_some() {
+            let free = self.fly_keys.contains("ShiftLeft") || self.fly_keys.contains("ShiftRight");
+            self.poly_hover(wx, wy, free);
+        } else if let Some(a) = self.ball_start {
+            self.live_pts = vec![a, [wx, wy]];
+            self.live_tag = Some(format!("{:.0} m", (wx - a[0]).hypot(wy - a[1])));
+        } else if self.tool == "erase" && self.erase_brush {
+            self.show_eraser(wx, wy);
+        }
         if self.point_edit_road.is_some() {
             self.hovered_place = self.pick_control_point(sx, sy);
             self.gizmo_hover = None;
@@ -1608,7 +1624,7 @@ impl EditorState {
         match phase {
             Phase::Down => {
                 let space_held = self.fly_keys.contains("Space");
-                let want_pan = (button == PointerButton::Primary && (self.pan_mode || space_held || mods.alt))
+                let want_pan = (button == PointerButton::Primary && (self.pan_mode || space_held || (mods.alt && !mods.ctrl)))
                     || (button == PointerButton::Middle && mods.shift)
                     || (button == PointerButton::Secondary && mods.shift)
                     || (!self.is_3d && matches!(button, PointerButton::Secondary | PointerButton::Middle));
@@ -1661,6 +1677,11 @@ impl EditorState {
                 let tool = self.tool.clone();
 
                 // Eraser
+                if tool == "erase" && self.erase_brush {
+                    let any = self.erase_at(w[0], w[1]);
+                    self.drag = Some(ViewportDrag::Erase { last: [w[0], w[1]], any });
+                    return;
+                }
                 if tool == "erase" {
                     if let Some(hit) = self.pick_object_at(x, y) {
                         self.selected = vec![hit];
@@ -1676,24 +1697,41 @@ impl EditorState {
                     return;
                 }
 
+                // Roads with exact corners go by clicks, the circle and the ball from point to point
+                if matches!(tool.as_str(), "ang" | "arc") {
+                    self.poly_click(w[0], w[1], mods.shift, clicks >= 2);
+                    return;
+                }
+                if tool == "ring" {
+                    self.drag = Some(ViewportDrag::Circle { c: [w[0], w[1]] });
+                    return;
+                }
+                if tool == "ball" {
+                    let a = self.ball_start.take().unwrap_or([w[0], w[1]]);
+                    self.drag = Some(ViewportDrag::Ball { a });
+                    return;
+                }
+
                 // Road drawing tools
-                if matches!(tool.as_str(), "pen" | "river" | "field" | "rail" | "ball" | "ang" | "arc" | "ring") {
+                if matches!(tool.as_str(), "pen" | "river" | "field" | "rail") {
                     let kind = match tool.as_str() {
                         "river" => "river",
                         "field" => "field",
                         "rail" => "rail",
-                        "ball" => "ball",
                         _ => self.road_kind.as_str(),
                     }
                     .to_string();
-                    let closed = tool == "ring" || tool == "field" || self.road_closed;
+                    let closed = tool == "field" || self.road_closed;
                     let fill = tool == "field";
-                    self.live_pts = vec![[w[0], w[1]]];
+                    let on = if closed { None } else { self.pen_start(&kind, w[0], w[1]) };
+                    let first = on.map_or([w[0], w[1]], |o| o.2);
+                    self.live_pts = vec![first];
                     self.drag = Some(ViewportDrag::DrawFree {
-                        pts: vec![[w[0], w[1]]],
+                        pts: vec![first],
                         kind,
                         closed,
                         fill,
+                        ext: on.map(|o| (o.0, o.1)),
                     });
                     return;
                 }
@@ -1715,6 +1753,7 @@ impl EditorState {
                             kind: "river".into(),
                             closed: true,
                             fill: true,
+                            ext: None,
                         });
                     } else {
                         self.drag = Some(ViewportDrag::DrawBox {
@@ -1737,28 +1776,7 @@ impl EditorState {
                 // Single-click item placement & road tools
                 if tool != "sel" {
                     if tool == "wid" {
-                        let doc_snap = self.doc().clone();
-                        let mut best: Option<(u64, f64)> = None;
-                        for r in &doc_snap.roads {
-                            let g = self.cache.get(r).clone();
-                            if let Some(nr) = near_road(r, &g, w[0], w[1], 32.0) {
-                                if best.is_none_or(|b| nr.d < b.1) {
-                                    best = Some((r.id, nr.d));
-                                }
-                            }
-                        }
-                        if let Some((rid, _)) = best {
-                            let delta = if mods.shift { -2.0 } else { 2.0 };
-                            if let Some(rm) = self.doc_mut().road_mut(rid) {
-                                for p in &mut rm.pts {
-                                    p[3] = (p[3] + delta).clamp(2.0, 120.0);
-                                }
-                            }
-                            self.select_only(Some(ObjRef::Road(rid)));
-                            self.commit();
-                        } else {
-                            self.toast("warn", pick(self.lang, "დააკლიკეთ გზაზე სიგანის შესაცვლელად", "Click on a road to widen (Shift: narrow)"));
-                        }
+                        self.start_stretch(&tool, w[0], w[1]);
                         return;
                     }
                     if tool == "join" {
@@ -1773,12 +1791,12 @@ impl EditorState {
                         return;
                     }
                     if item_def(&tool).is_some() {
-                        self.place_new_item(&tool, w[0], w[1]);
+                        self.start_placing(&tool, w);
                         return;
                     }
-                    // Feature application tools (bridges, tunnels, ramps, banks, fences, etc.)
+                    // Feature tools (bridges, tunnels, ramps, banks, fences, etc.): pull along the road
                     if crate::catalog::feat_def(&tool).is_some() {
-                        self.apply_feature_at(&tool, w[0], w[1]);
+                        self.start_stretch(&tool, w[0], w[1]);
                         return;
                     }
                 }
@@ -1787,6 +1805,15 @@ impl EditorState {
                 // 1) Point-edit mode
                 if let Some(ed_rid) = self.point_edit_road {
                     if let Some(pl) = self.pick_control_point(x, y) {
+                        let line = match self.psel[..] {
+                            [a] if mods.shift
+                                && !mods.ctrl
+                                && a != pl
+                                && a.r == pl.r
+                                && a.k == PointSide::Center
+                                && pl.k == PointSide::Center => Some((a, pl)),
+                            _ => None,
+                        };
                         if mods.shift || mods.ctrl {
                             if let Some(pos) = self.psel.iter().position(|p| *p == pl) {
                                 self.psel.remove(pos);
@@ -1819,9 +1846,14 @@ impl EditorState {
                             grabs,
                             z_mode: mods.shift || self.axis_lock == Some('Z'),
                             moved: false,
+                            line,
                         });
                     } else {
-                        self.psel.clear();
+                        let additive = mods.shift || mods.ctrl;
+                        if !additive {
+                            self.psel.clear();
+                        }
+                        self.drag = Some(ViewportDrag::Marquee { x0: x, y0: y, x1: x, y1: y, additive });
                     }
                     return;
                 }
@@ -1872,7 +1904,12 @@ impl EditorState {
                             return;
                         }
                     }
-                    if mods.shift || mods.ctrl {
+                    let copy = mods.ctrl && mods.alt;
+                    if copy {
+                        if !self.selected.contains(&hit) {
+                            self.select_only(Some(hit));
+                        }
+                    } else if mods.shift || mods.ctrl {
                         if let Some(pos) = self.selected.iter().position(|o| *o == hit) {
                             self.selected.remove(pos);
                         } else {
@@ -1882,9 +1919,15 @@ impl EditorState {
                         self.select_only(Some(hit));
                     }
                     self.sync_prop_text_fields();
-                    let mover = self.begin_mover_for_selected(None);
+                    let copied = if copy {
+                        let (src, set) = (self.doc().clone(), self.selected.clone());
+                        self.paste_from(&src, &set, 0.0, 0.0)
+                    } else {
+                        Vec::new()
+                    };
+                    let mover = if copy { self.rigid_mover(&copied) } else { self.begin_mover_for_selected(None) };
                     let w_plane = self.screen_to_world_on_plane(x, y, mover.pivot[2]);
-                    self.drag = Some(ViewportDrag::MoveDirect { w0: w_plane, mover, moved: false });
+                    self.drag = Some(ViewportDrag::MoveDirect { w0: w_plane, mover, moved: false, copied });
                 } else {
                     if !mods.shift && !mods.ctrl {
                         self.selected.clear();
@@ -1965,10 +2008,11 @@ impl EditorState {
                         }
                         let mut doc = self.doc().clone();
                         mover_apply(&mut doc, &mut self.cache, mover, ddx, ddy, ddz, deg, sc);
+                        self.hold_moved(&mut doc, mover, deg);
                         *self.doc_mut() = doc;
                         self.scene.mark_mesh_dirty();
                     }
-                    ViewportDrag::MoveDirect { w0, mover, moved } => {
+                    ViewportDrag::MoveDirect { w0, mover, moved, .. } => {
                         if *moved || dx.hypot(dy) > 3.0 {
                             *moved = true;
                             let w = self.screen_to_world_on_plane(x, y, w0[2]);
@@ -1992,11 +2036,16 @@ impl EditorState {
                             }
                             let mut doc = self.doc().clone();
                             mover_apply(&mut doc, &mut self.cache, mover, ddx, ddy, ddz, 0.0, 1.0);
+                            self.hold_moved(&mut doc, mover, 0.0);
                             *self.doc_mut() = doc;
                             self.scene.mark_mesh_dirty();
                         }
                     }
-                    ViewportDrag::DragPoints { w0, grabs, z_mode, moved } => {
+                    ViewportDrag::DragPoints { w0, grabs, z_mode, moved, .. } => {
+                        if !*moved && dx.hypot(dy) <= 3.0 {
+                            self.drag = Some(d);
+                            return;
+                        }
                         *moved = true;
                         let mut doc = self.doc().clone();
                         if *z_mode {
@@ -2038,6 +2087,32 @@ impl EditorState {
                             self.place_brush_stamp(&tl, w[0], w[1]);
                         }
                     }
+                    ViewportDrag::Erase { last, any } => {
+                        let w = self.screen_to_world(x, y);
+                        if (w[0] - last[0]).hypot(w[1] - last[1]) >= self.erase_r * 0.3 {
+                            *last = [w[0], w[1]];
+                            *any |= self.erase_at(w[0], w[1]);
+                        } else {
+                            self.show_eraser(w[0], w[1]);
+                        }
+                    }
+                    ViewportDrag::Stretch(a) => {
+                        let w = self.screen_to_world(x, y);
+                        self.go_on_stretching(a, w[0], w[1]);
+                    }
+                    ViewportDrag::Place(p) => {
+                        let w = self.screen_to_world(x, y);
+                        self.go_on_placing(p, w);
+                    }
+                    ViewportDrag::Circle { c } => {
+                        let w = self.screen_to_world(x, y);
+                        self.draw_circle(*c, w[0], w[1]);
+                    }
+                    ViewportDrag::Ball { a } => {
+                        let w = self.screen_to_world(x, y);
+                        self.live_pts = vec![*a, [w[0], w[1]]];
+                        self.live_tag = Some(format!("{:.0} m", (w[0] - a[0]).hypot(w[1] - a[1])));
+                    }
                 }
                 self.drag = Some(d);
             }
@@ -2045,8 +2120,17 @@ impl EditorState {
                 self.gizmo_active = None;
                 let Some(d) = self.drag.take() else { return };
                 if cancelled {
-                    self.live_pts.clear();
+                    self.clear_live();
                     match d {
+                        ViewportDrag::MoveDirect { copied, .. } if !copied.is_empty() => {
+                            self.remove_objects(&copied);
+                            self.selected.clear();
+                        }
+                        ViewportDrag::Erase { any: true, .. } => self.commit(),
+                        ViewportDrag::Place(p) => {
+                            let set: Vec<ObjRef> = p.ids.iter().map(|i| ObjRef::Item(*i)).collect();
+                            self.remove_objects(&set);
+                        }
                         ViewportDrag::Gizmo { mover, moved: true, .. }
                         | ViewportDrag::MoveDirect { mover, moved: true, .. } => {
                             let mut doc = self.doc().clone();
@@ -2073,17 +2157,59 @@ impl EditorState {
                         }
                         self.sync_prop_text_fields();
                     }
-                    ViewportDrag::Gizmo { moved, .. } | ViewportDrag::MoveDirect { moved, .. } => {
+                    ViewportDrag::MoveDirect { moved: false, copied, .. } if !copied.is_empty() => {
+                        self.remove_objects(&copied);
+                        self.selected.clear();
+                    }
+                    ViewportDrag::Gizmo { moved, mover, .. } | ViewportDrag::MoveDirect { moved, mover, .. } => {
                         if moved {
                             let mut doc = self.doc().clone();
                             update_all_bridges(&mut doc, &mut self.cache);
                             *self.doc_mut() = doc;
+                            self.unite_moved(&mover);
                             self.commit();
                         }
                     }
-                    ViewportDrag::DragPoints { moved, .. } => {
+                    ViewportDrag::DragPoints { moved: false, line: Some((a, b)), .. } => self.straighten_to(a, b),
+                    ViewportDrag::DragPoints { moved, z_mode, grabs, .. } => {
                         if moved {
+                            if !z_mode {
+                                let mut was = HashMap::new();
+                                for g in &grabs {
+                                    if let (Some(a), Some(b)) = (g.orig_pts.first(), g.orig_pts.last()) {
+                                        was.insert((g.road_id, 0), [a[0], a[1]]);
+                                        was.insert((g.road_id, 1), [b[0], b[1]]);
+                                    }
+                                }
+                                self.settle_points(&was);
+                            }
                             self.commit();
+                        }
+                    }
+                    ViewportDrag::Erase { any, .. } => {
+                        if any {
+                            self.commit();
+                        }
+                    }
+                    ViewportDrag::Stretch(a) => {
+                        self.clear_live();
+                        self.end_stretch(a, mods.shift);
+                    }
+                    ViewportDrag::Place(p) => {
+                        self.select_only(p.ids.last().map(|i| ObjRef::Item(*i)));
+                        self.commit();
+                    }
+                    ViewportDrag::Circle { c } => {
+                        let w = self.screen_to_world(x, y);
+                        self.finish_circle(c, w[0], w[1]);
+                    }
+                    ViewportDrag::Ball { a } => {
+                        let w = self.screen_to_world(x, y);
+                        self.finish_ball(a, w[0], w[1]);
+                    }
+                    ViewportDrag::Marquee { x0, y0, x1, y1, .. } if self.point_edit_road.is_some() => {
+                        if (x1 - x0).hypot(y1 - y0) > 6.0 {
+                            self.pick_points_in([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]);
                         }
                     }
                     ViewportDrag::Marquee { x0, y0, x1, y1, additive } => {
@@ -2116,13 +2242,35 @@ impl EditorState {
                                     }
                                 }
                             }
+                            // A road is chosen when all of it lies in the frame.
+                            for r in doc.roads.iter().filter(|r| !r.is_hidden() && !r.is_locked()) {
+                                let inside = r.pts.iter().all(|p| {
+                                    let sp = if self.is_3d {
+                                        cam.as_ref().and_then(|c| c.project(p[0], p[1], p[2])).map(|q| [q[0] as f32, q[1] as f32])
+                                    } else {
+                                        Some([v.sx(p[0]), v.sy(p[1])])
+                                    };
+                                    sp.is_some_and(|q| q[0] >= bx0 && q[0] <= bx1 && q[1] >= by0 && q[1] <= by1)
+                                });
+                                let o = ObjRef::Road(r.id);
+                                if inside && !r.pts.is_empty() && !picked.contains(&o) {
+                                    picked.push(o);
+                                }
+                            }
                             self.selected = picked;
                             self.sync_prop_text_fields();
                         }
                     }
-                    ViewportDrag::DrawFree { pts, kind, closed, fill } => {
-                        self.live_pts.clear();
-                        if pts.len() >= 2 {
+                    ViewportDrag::DrawFree { pts, kind, closed, fill, ext } => {
+                        self.clear_live();
+                        let back = ext.is_none() && !closed && kind != "river" && self.pen_closes(&pts);
+                        let closed = closed || back;
+                        if let (Some((id, end)), true) = (ext, pts.len() >= 2) {
+                            let line = smooth_polyline(&pts, false, 8.0);
+                            if line.len() >= 2 {
+                                self.finish_extension(id, end, &line);
+                            }
+                        } else if pts.len() >= 2 {
                             let smoothed = smooth_polyline(&pts, closed, 8.0);
                             if smoothed.len() >= 2 {
                                 let is_pool = kind == "river" && closed && fill;
@@ -2197,6 +2345,7 @@ impl EditorState {
                                         update_bridges(&mut doc, &mut self.cache, rid);
                                         *self.doc_mut() = doc;
                                     }
+                                    let rid = if kind == "field" { rid } else { self.finish_new_road(rid) };
                                     self.select_only(Some(ObjRef::Road(rid)));
                                     self.commit();
                                 }
@@ -2291,7 +2440,7 @@ impl EditorState {
         }
     }
 
-    fn begin_mover_for_selected(&mut self, pivot: Option<[f64; 3]>) -> MoverHandle {
+    pub fn begin_mover_for_selected(&mut self, pivot: Option<[f64; 3]>) -> MoverHandle {
         let doc = self.doc().clone();
         self.cache.ensure_all(&doc);
         let item_zs: HashMap<u64, f64> = doc
@@ -2306,9 +2455,9 @@ impl EditorState {
         })
     }
 
-    fn place_new_item(&mut self, t: &str, x: f64, y: f64) {
+    pub fn place_new_items(&mut self, t: &str, x: f64, y: f64, z: f64) -> Vec<u64> {
         let coords = self.sym_points(x, y);
-        let mut last_id = None;
+        let mut ids = Vec::new();
         for (px, py) in coords {
             let id = self.doc_mut().nid();
             let mut it = TrackItem::new(id, t, r2(px), r2(py));
@@ -2342,28 +2491,13 @@ impl EditorState {
                 "scale_ref" => it.ref_kind = Some(self.scale_ref_kind.clone()),
                 "flow_arrow" => it.flow_kind = Some(self.flow_kind.clone()),
                 "note" => it.text = Some(pick(self.lang, "შენიშვნა", "Note").to_string()),
-                "start" | "finish" | "kick" | "turnl" | "turnr" => {
-                    // Attach to nearest road if within 24m
-                    let doc = self.doc().clone();
-                    for r in &doc.roads {
-                        let g = self.cache.get(r).clone();
-                        if let Some(nr) = near_road(r, &g, px, py, 24.0) {
-                            it.r = Some(r.id);
-                            it.s = Some(r2(nr.s));
-                            it.side = Some(if matches!(t, "start" | "finish") { 0.0 } else { r2(nr.side) });
-                            break;
-                        }
-                    }
-                }
                 _ => {}
             }
+            let it = self.attach_new(it, z, false);
             self.doc_mut().items.push(it);
-            last_id = Some(id);
+            ids.push(id);
         }
-        if let Some(id) = last_id {
-            self.select_only(Some(ObjRef::Item(id)));
-            self.commit();
-        }
+        ids
     }
 
     fn place_brush_stamp(&mut self, tool: &str, x: f64, y: f64) {
@@ -2396,46 +2530,26 @@ impl EditorState {
         }
     }
 
-    fn apply_feature_at(&mut self, feat_type: &str, x: f64, y: f64) {
-        let doc_snap = self.doc().clone();
-        let mut best: Option<(u64, f64, f64)> = None;
-        for r in &doc_snap.roads {
-            let g = self.cache.get(r).clone();
-            if let Some(nr) = near_road(r, &g, x, y, 28.0) {
-                if best.is_none_or(|b| nr.d < b.2) {
-                    best = Some((r.id, nr.s, nr.d));
+    /// Adds all points of the edited road that lie in the frame to the chosen ones.
+    fn pick_points_in(&mut self, b: [f32; 4]) {
+        let Some(r) = self.point_edit_road.and_then(|id| self.doc().road(id)).cloned() else { return };
+        let g = self.cache.get_rc(&r);
+        let v = self.view_2d();
+        let cam = if self.is_3d { Some(self.camera_frame()) } else { None };
+        for i in 0..r.pts.len() {
+            for k in crate::road_ops::road_sides(&r) {
+                let p = point_pos(&r, &g, i, k);
+                let sp = if self.is_3d {
+                    cam.as_ref().and_then(|c| c.project(p[0], p[1], p[2] + 0.4)).map(|q| [q[0] as f32, q[1] as f32])
+                } else {
+                    Some([v.sx(p[0]), v.sy(p[1])])
+                };
+                let q = Place { r: r.id, i, k };
+                if sp.is_some_and(|s| s[0] >= b[0] && s[0] <= b[2] && s[1] >= b[1] && s[1] <= b[3]) && !self.psel.contains(&q) {
+                    self.psel.push(q);
                 }
             }
         }
-        let Some((rid, s_hit, _)) = best else {
-            self.toast("warn", pick(self.lang, "დააკლიკეთ გზაზე", "Click on a road"));
-            return;
-        };
-        let fd = crate::catalog::feat_def(feat_type).unwrap();
-        let span = fd.default_d.max(10.0);
-        let len = doc_snap.road(rid).map(|r| build_geo(r).len).unwrap_or(100.0);
-        let a = (s_hit - span * 0.5).max(0.0);
-        let b = (s_hit + span * 0.5).min(len);
-        let fid = self.doc_mut().nid();
-        let feat = RoadFeat {
-            id: fid,
-            t: feat_type.to_string(),
-            a: r2(a),
-            b: r2(b),
-            h: if fd.default_h != 0.0 { fd.default_h } else { self.feat_h },
-            w: if fd.side { Some(self.feat_w) } else { None },
-            sd: if fd.side || fd.fence { Some(self.feat_sd.clone()) } else { None },
-            on: None,
-            thru: None,
-            by: None,
-            mt: None,
-            extra: Default::default(),
-        };
-        if let Some(r) = self.doc_mut().road_mut(rid) {
-            r.feats.push(feat);
-        }
-        self.select_only(Some(ObjRef::Road(rid)));
-        self.commit();
     }
 
     fn sym_points(&self, x: f64, y: f64) -> Vec<(f64, f64)> {
@@ -2452,6 +2566,9 @@ impl EditorState {
     pub fn run_point_op(&mut self, op: &str) {
         let mut doc = self.doc().clone();
         let mut changed = false;
+        if op == "merge" && self.merge_one_end() {
+            return;
+        }
         match op {
             "merge" | "merge_last" => {
                 if let Some(new_sel) = merge_points(&mut doc, &mut self.cache, &self.psel, op == "merge_last", self.soft_r) {
@@ -2575,6 +2692,12 @@ impl EditorState {
                 self.add_popover_open = false;
                 return true;
             }
+            if self.poly.is_some() || self.ball_start.is_some() {
+                self.poly = None;
+                self.ball_start = None;
+                self.clear_live();
+                return true;
+            }
             if self.point_edit_road.is_some() {
                 self.toggle_point_edit();
                 return true;
@@ -2592,6 +2715,10 @@ impl EditorState {
             self.fly_keys.insert(code.to_string());
         }
         let combo = format_combo(code, ev.mods);
+        if self.poly.is_some() && matches!(code, "Enter" | "NumpadEnter") {
+            self.poly_end(false);
+            return true;
+        }
 
         // Point-edit context first
         if self.point_edit_road.is_some() {
@@ -2633,6 +2760,11 @@ impl EditorState {
             "KeyZ" if !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift && self.modal == ActiveModal::None => {
                 self.axis_lock = if self.axis_lock == Some('Z') { None } else { Some('Z') };
                 true
+            }
+            "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown"
+                if !ev.mods.ctrl && !ev.mods.alt && self.modal == ActiveModal::None =>
+            {
+                self.arrow_key(code, ev.mods.shift)
             }
             "Tab" => { self.toggle_point_edit(); true }
             "Delete" | "Backspace" => { self.delete_selected(); true }
@@ -2690,45 +2822,21 @@ impl EditorState {
             "edit.del" | "del" => self.delete_selected(),
             "edit.dup" | "dup" => self.duplicate_selected(),
             "edit.copy" => {
-                self.clipboard = self
-                    .selected
-                    .iter()
-                    .filter_map(|o| match *o {
-                        ObjRef::Item(id) => self.doc().item(id).cloned(),
-                        _ => None,
-                    })
-                    .collect();
-                if !self.clipboard.is_empty() {
-                    self.toast("info", format!("Copied {} object(s)", self.clipboard.len()));
+                let n = self.copy_to_clipboard();
+                if n > 0 {
+                    self.toast("info", format!("Copied {n} object(s)"));
                 }
             }
             "edit.cut" => {
-                self.clipboard = self
-                    .selected
-                    .iter()
-                    .filter_map(|o| match *o {
-                        ObjRef::Item(id) => self.doc().item(id).cloned(),
-                        _ => None,
-                    })
-                    .collect();
+                self.copy_to_clipboard();
                 self.delete_selected();
             }
             "edit.paste" => {
-                if !self.clipboard.is_empty() {
-                    let mut pasted = Vec::new();
-                    for mut it in self.clipboard.clone() {
-                        it.id = self.doc_mut().nid();
-                        it.x = r2(it.x + 14.0);
-                        it.y = r2(it.y + 14.0);
-                        it.r = None;
-                        it.s = None;
-                        let nid = it.id;
-                        self.doc_mut().items.push(it);
-                        pasted.push(ObjRef::Item(nid));
+                if let Some((src, set)) = self.clipboard.clone() {
+                    if !self.paste_from(&src, &set, 14.0, 14.0).is_empty() {
+                        self.sync_prop_text_fields();
+                        self.commit();
                     }
-                    self.selected = pasted;
-                    self.sync_prop_text_fields();
-                    self.commit();
                 }
             }
             "edit.all" => {

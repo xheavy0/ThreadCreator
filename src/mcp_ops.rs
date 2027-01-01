@@ -10,7 +10,7 @@ use crate::editor::EditorState;
 use crate::gpu_renderer::{Render3DState, SnapshotJob};
 use crate::mcp::McpIncoming;
 use crate::presets::analyze_arena;
-use crate::road_geo::{build_geo, resample_road, STEP};
+use crate::road_geo::{build_geo, r2, resample_road, STEP};
 use crate::road_ops::{
     cut_roads, doc_bounds, drop_points, grab_points, line_cut, merge_points, move_grabbed_by,
     mover_apply, mover_begin, outside_map_ids, round_corner, scatter_random_traps, solve_routes,
@@ -340,6 +340,23 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                 for w in ws {
                     warnings.push(format!("#{index} {w}"));
                 }
+                if spec.get("free").and_then(|v| v.as_bool()) == Some(true) && crate::road_hold::has_tie(t) {
+                    it.free = Some(true);
+                } else {
+                    // At ground level, or at the height asked for: a road far above does not catch it.
+                    let doc = st.doc().clone();
+                    let z = st.scene.item_z(&doc, &mut st.cache, &it).max(0.0);
+                    let loose = it.clone();
+                    it = st.attach_new(it, z, spec.get("rot").is_some());
+                    if it.r.is_some() {
+                        it.z_off = None;
+                        let doc = st.doc().clone();
+                        let d = r2(z - st.scene.item_z(&doc, &mut st.cache, &it));
+                        if loose.z_off.is_some() && d.abs() >= 0.3 {
+                            it.z_off = Some(d);
+                        }
+                    }
+                }
                 st.doc_mut().items.push(it);
                 ids.push(id);
             }
@@ -372,23 +389,31 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                     not_found.push(Value::Null);
                     continue;
                 };
-                let Some(it) = st.doc_mut().item_mut(id) else {
+                let Some(old) = st.doc().item(id).cloned() else {
                     not_found.push(json!(id));
                     continue;
                 };
-                if let Some(x) = spec.get("x").and_then(to_num) {
-                    it.r = None;
-                    it.s = None;
-                    it.side = None;
-                    it.x = x;
+                let free = spec.get("free").and_then(|v| v.as_bool()).filter(|_| crate::road_hold::has_tie(&old.t));
+                if free == Some(true) {
+                    st.set_item_tie(id, false);
                 }
-                if let Some(y) = spec.get("y").and_then(to_num) {
-                    it.r = None;
-                    it.s = None;
-                    it.side = None;
-                    it.y = y;
+                let (x, y) = (spec.get("x").and_then(to_num), spec.get("y").and_then(to_num));
+                if x.is_some() || y.is_some() {
+                    let was = st.item_place(&old);
+                    let to = (x.unwrap_or(was.0), y.unwrap_or(was.1));
+                    if let Some(at) = st.move_item_to(id, to.0, to.1) {
+                        if (at.0 - to.0).hypot(at.1 - to.1) > 0.5 {
+                            warnings.push(format!(
+                                "id {id}: it is attached to a road and stands at {:.1}, {:.1}; send free: true to put it anywhere",
+                                at.0, at.1
+                            ));
+                        }
+                    }
                 }
-                if let Some(m) = spec.as_object() {
+                if free == Some(false) && !st.set_item_tie(id, true) {
+                    warnings.push(format!("id {id}: there is no road to attach it to"));
+                }
+                if let (Some(it), Some(m)) = (st.doc_mut().item_mut(id), spec.as_object()) {
                     for w in apply_item_spec(it, m) {
                         warnings.push(format!("id {id}: {w}"));
                     }
@@ -649,6 +674,7 @@ fn dispatch_sync(st: &mut EditorState, op: &str, args: &Value, client: &str) -> 
                         iz.get(&i.id).copied().unwrap_or(0.0)
                     });
                     mover_apply(&mut doc, &mut st.cache, &h, dx, dy, dz, deg, 1.0);
+                    st.hold_moved(&mut doc, &h, deg);
                     *st.doc_mut() = doc;
                 }
                 "parent" => {

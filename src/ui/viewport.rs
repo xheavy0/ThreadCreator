@@ -172,6 +172,7 @@ fn build_viewport(s: &EditorState) -> El {
                 marquee,
                 ruler: s.ruler_pts,
                 live_pts: &s.live_pts,
+                live_tag: s.live_tag.as_deref(),
                 time_sec: s.time_sec,
                 active_cam_id: s.active_cam_id,
             },

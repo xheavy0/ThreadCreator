@@ -359,6 +359,7 @@ pub struct OverlayInput<'a> {
     pub marquee: Option<[f32; 4]>,
     pub ruler: Option<([f64; 2], [f64; 2])>,
     pub live_pts: &'a [[f64; 2]],
+    pub live_tag: Option<&'a str>,
     pub time_sec: f64,
     pub active_cam_id: Option<u64>,
 }
@@ -970,6 +971,16 @@ pub fn build_viewport_overlay(
             .filter_map(|p| to_scr([p[0], p[1], inp.scene.ground_at(p[0], p[1]) + 0.5]))
             .collect();
         if pts.len() >= 2 {
+            if let Some(t) = inp.live_tag {
+                let l = pts[pts.len() - 1];
+                labels.push(WorldLabel {
+                    x: l[0],
+                    y: l[1] - 18.0,
+                    text: t.to_string(),
+                    color: LIME,
+                    bg: Some(rgba(13, 14, 16, 0.92)),
+                });
+            }
             s = s.stroke(pts, 2.5, LIME);
         }
     }

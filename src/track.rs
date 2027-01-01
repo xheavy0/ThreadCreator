@@ -287,6 +287,9 @@ pub struct TrackItem {
     pub lock: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gnd: Option<bool>,
+    /// A trap or a prize that is not tied to the road: it goes anywhere and keeps its height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
     #[serde(flatten)]
@@ -346,6 +349,7 @@ impl TrackItem {
             hide: None,
             lock: None,
             gnd: None,
+            free: None,
             seed: None,
             extra: BTreeMap::new(),
         }
@@ -491,7 +495,7 @@ pub fn from_race_edit(mut raw: Value) -> Value {
                 }
             }
         }
-        for k in ["hide", "lock", "gnd"] {
+        for k in ["hide", "lock", "gnd", "free"] {
             if let Some(v) = m.get(k).cloned() {
                 let truthy = match v {
                     Value::Bool(b) => b,
@@ -707,6 +711,9 @@ pub fn apply_item_spec(item: &mut TrackItem, spec: &Map<String, Value>) -> Vec<S
                 _ => {}
             }
         }
+    }
+    if spec.contains_key("free") && !crate::road_hold::has_tie(&item.t) {
+        refused.push(format!("{}.free: only traps and prizes have it", item.t));
     }
     let check_enum = |k: &str, allowed: Option<&[&str]>, refused: &mut Vec<String>| -> Option<String> {
         let v = spec.get(k)?;
