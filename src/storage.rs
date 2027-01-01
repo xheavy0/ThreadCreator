@@ -33,7 +33,7 @@ impl Default for AppPrefs {
             overlays_collapsed: false,
             show_pts: true,
             show_names: true,
-            show_slope: true,
+            show_slope: false,
             show_vfx: true,
             last_file: None,
             recent_files: Vec::new(),
@@ -124,6 +124,56 @@ impl Storage {
     pub fn save_autosave(&self, json: &str) -> Result<(), String> {
         atomic_write(&self.autosave_path(), json.as_bytes())
     }
+}
+
+pub fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if cleaned.is_empty() {
+        "track".to_string()
+    } else {
+        cleaned
+    }
+}
+
+pub fn load_prefs() -> serde_json::Value {
+    let Ok(st) = Storage::open() else {
+        return serde_json::json!({});
+    };
+    let path = st.dir.join("prefs_ui.json");
+    if let Ok(raw) = fs::read_to_string(&path) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            return v;
+        }
+    }
+    let legacy = st.load_prefs();
+    serde_json::to_value(legacy).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+pub fn save_prefs(val: &serde_json::Value) -> Result<(), String> {
+    let st = Storage::open()?;
+    let json = serde_json::to_string_pretty(val)
+        .map_err(|e| format!("Failed to serialize prefs: {e}"))?;
+    atomic_write(&st.dir.join("prefs_ui.json"), json.as_bytes())
+}
+
+pub fn load_autosave() -> Option<String> {
+    Storage::open().ok().and_then(|st| st.load_autosave())
+}
+
+pub fn save_autosave(json: &str) -> Result<(), String> {
+    let st = Storage::open()?;
+    st.save_autosave(json)
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {

@@ -5,9 +5,9 @@
 # ThreadCreator
 
 **Open-Source 2D/3D Level, Track & Arena Blueprint Creator**<br />
-Built with Rust, Tauri v2, WebGL2 & a Live MCP Bridge for AI Agents
+Built natively with Pure Rust, [Rune](https://github.com/anomalyco/rune) GPU UI & `rune-gpu` (DX12 / Metal / Vulkan) — Zero WebView, Live MCP Bridge for AI Agents
 
-[![MIT License](https://img.shields.io/badge/License-MIT-ffffff?style=flat-square&labelColor=16181d)](LICENSE) [![Rust 2024](https://img.shields.io/badge/Rust-2024-f4f5f7?style=flat-square&labelColor=16181d)](Cargo.toml) [![Tauri v2](https://img.shields.io/badge/Tauri-v2-f4f5f7?style=flat-square&labelColor=16181d)](tauri.conf.json) ![WebGL2 + 2D](https://img.shields.io/badge/Viewport-WebGL2%20%2B%202D-f4f5f7?style=flat-square&labelColor=16181d) ![Live MCP](https://img.shields.io/badge/MCP-Claude%20%7C%20Codex%20%7C%20Antigravity-f4f5f7?style=flat-square&labelColor=16181d)
+[![MIT License](https://img.shields.io/badge/License-MIT-ffffff?style=flat-square&labelColor=16181d)](LICENSE) [![Rust 2024](https://img.shields.io/badge/Rust-2024-f4f5f7?style=flat-square&labelColor=16181d)](Cargo.toml) [![Rune GPU UI](https://img.shields.io/badge/UI-Rune%20Native%20GPU-f4f5f7?style=flat-square&labelColor=16181d)](Cargo.toml) ![DX12 / Metal / Vulkan](https://img.shields.io/badge/Viewport-Native%203D%20%2B%202D-f4f5f7?style=flat-square&labelColor=16181d) ![Live MCP](https://img.shields.io/badge/MCP-Claude%20%7C%20Codex%20%7C%20Antigravity-f4f5f7?style=flat-square&labelColor=16181d)
 
 ![ThreadCreator Live Demo](docs/demo.gif)
 
@@ -21,7 +21,7 @@ Built with Rust, Tauri v2, WebGL2 & a Live MCP Bridge for AI Agents
 
 **ThreadCreator** is a fast, lightweight, open-source desktop studio for designing **2D/3D race tracks, vehicular combat arenas, and game level blueprints**.
 
-Built on a native **Rust + Tauri v2** shell with a zero-bundler **WebGL2 / Canvas2D** viewport, ThreadCreator bridges traditional 3D greyboxing tools (like Cinema 4D, Blender, and Unreal Engine) with modern **AI-agent level design**. You can sculpt splines, elevations, arenas, terrain, combat encounters, and camera shots by hand—or pair ThreadCreator over its built-in **Model Context Protocol (MCP)** server so **Claude Code**, **Codex**, or **Antigravity** can inspect, generate, modify, and photograph your 3D world in real time.
+Built entirely in native **Rust** on top of **[Rune](https://github.com/anomalyco/rune)** and hardware-accelerated **`rune-gpu`** (DirectX 12 on Windows, Metal on macOS, Vulkan on Linux) with **zero WebView / browser runtime**, ThreadCreator bridges traditional 3D greyboxing tools (like Cinema 4D, Blender, and Unreal Engine) with modern **AI-agent level design**. You can sculpt splines, elevations, arenas, terrain, combat encounters, and camera shots by hand—or pair ThreadCreator over its built-in **Model Context Protocol (MCP)** server so **Claude Code**, **Codex**, or **Antigravity** can inspect, generate, modify, and photograph your 3D world in real time.
 
 When your layout is ready, export a complete **AI Reference Blueprint Pack** containing a structured `BLUEPRINT.md` specification in meters, normalized `level_spec.json`, a Wavefront `greybox_3d.obj` mesh, and rendered camera shot PNGs.
 
@@ -30,7 +30,7 @@ When your layout is ready, export a complete **AI Reference Blueprint Pack** con
 ## What It Does
 
 ### Interactive 2D/3D Viewport & Camera System
-- **Real-Time WebGL2 3D & 2D Top-Down Views**: Switch instantly between 3D perspective (`V`), orthographic (`Numpad 5`), isometric, and 4-pane **Quad View** (`F5`).
+- **Real-Time Native GPU 3D & 2D Top-Down Views**: Switch instantly between hardware-accelerated 3D perspective (`V`), orthographic (`Numpad 5`), isometric, and 4-pane **Quad View** (`F5`), composited directly via custom WGSL pipelines in `rune-gpu`.
 - **Camera Bookmarks & Viewfinder**: Drop `cam_pin` camera markers anywhere on the map, frame shots from the active camera (`Numpad 0`), cycle through shots (`[` / `]`), and batch-render camera views into exports.
 - **Atmosphere & World Moods**: Preview levels under `day`, `sunset`, `night`, `neon`, and `fog` lighting with configurable biome palettes and weather systems.
 
@@ -90,9 +90,10 @@ flowchart LR
         TCP["Rust TCP Bridge\n127.0.0.1:37210 + Auth Token"]
     end
 
-    subgraph App["ThreadCreator Desktop App (Rust + Tauri v2)"]
-        RS["Rust Native Backend\n(storage.rs, track.rs, commands.rs)"]
-        UI["Zero-Bundler ES Module Studio\n(WebGL2 + Canvas2D + strip.js + mover.js)"]
+    subgraph App["ThreadCreator Desktop App (Pure Rust + Rune GPU)"]
+        UI["Rune Native GPU UI & Vector 2D\n(src/ui/*, viewport2d.rs, strip.rs)"]
+        GPU["SceneCompositor & WGSL 3D Engine\n(gpu_renderer.rs, mesh3d.rs, road_ops.rs)"]
+        CORE["Native Core & Storage\n(editor.rs, track.rs, storage.rs, commands.rs)"]
     end
 
     subgraph Out["Exports & Persistence"]
@@ -102,33 +103,35 @@ flowchart LR
 
     C1 & C2 & C3 <-->|MCP stdio| MJS
     MJS <-->|Authenticated JSON-RPC| TCP
-    TCP <-->|Tauri Events & Replies| UI
-    UI <-->|Tauri Commands| RS
-    RS --> FS
-    RS --> PACK
+    TCP <-->|Rune Waker & Inbox| CORE
+    CORE <--> UI
+    CORE <--> GPU
+    CORE --> FS
+    CORE --> PACK
 ```
 
-1. **Native Rust / Tauri v2 Backend (`src/`)**:
-   - Handles windowing, native OS file dialogs (`rfd`), atomic crash-safe autosave and multi-tab session persistence (`src/storage.rs`), strict JSON level schema validation (`src/track.rs`), PNG/AI Blueprint Pack writing (`src/commands.rs`), and the authenticated local TCP MCP bridge (`src/mcp.rs`).
-   - Embeds `mcp/threadtrack_mcp.mjs` and `mcp/SKILL.md` directly into the binary via `include_str!` and writes runtime bridge config to `~/.threadtrack/bridge.json`.
-2. **Modular Zero-Bundler Frontend (`ui/`)**:
-   - Runs directly in the Tauri WebView using native ES modules—no bundler or transpiler needed.
-   - Combines a **WebGL2 3D renderer** and **Canvas2D overlay/2D renderer** (`ui/app.js`) with focused modules for the interactive elevation profile (`ui/strip.js`), parent–child transform solving (`ui/mover.js`), spline geometry/warping (`ui/roadgeo.js`, `ui/roadops.js`, `ui/joints.js`), liquids/terrain (`ui/liquids.js`, `ui/rocks.js`), blueprint & OBJ export (`ui/blueprint.js`), and full bilingual localization (`ui/i18n.js`).
-3. **Real-Time AI Collaboration Pipeline (`mcp/`)**:
+1. **Native Rust Core & Persistence (`src/track.rs`, `src/storage.rs`, `src/commands.rs`, `src/mcp.rs`, `src/mcp_ops.rs`)**:
+   - Handles strict JSON level schema validation & RaceEdit import, atomic crash-safe autosave and multi-tab project management (`src/tabs.rs`), native OS file dialogs (`rfd`), PNG/OBJ/AI Blueprint Pack writing (`src/blueprint.rs`), layout-independent physical-key shortcuts (`src/keys.rs`), and the authenticated local TCP MCP bridge (`127.0.0.1:37210`).
+   - Embeds `mcp/threadtrack_mcp.mjs`, `mcp/SKILL.md`, `data/default_track.json`, and bundled Noto Sans / Noto Sans Georgian fonts (`assets/fonts/`) directly into the single standalone executable.
+2. **Native GPU 3D Engine & Geometry (`src/gpu_renderer.rs`, `src/mesh3d.rs`, `src/road_geo.rs`, `src/road_ops.rs`)**:
+   - Implements a custom `rune::compose::Compositor` with WGSL flat-shaded terrain + 10m contour + fog shaders, 2-pass depth-tested 3D scene line rendering, multi-slot offscreen render targets (Main 3D, 2×2 Quad View, Camera Viewfinder PIP), and synchronous GPU texture readback for live PNG exports and MCP screenshots.
+3. **Rune Studio UI & Vector Viewport (`src/ui/`, `src/viewport2d.rs`, `src/strip.rs`, `src/i18n.rs`, `src/theme.rs`)**:
+   - Renders the Matte Obsidian & Crisp White studio interface natively on GPU: frameless OS-integrated titlebar with project tabs, contextual option bar, left tool rail + `+` search popover, 3D/2D vector gizmo/point-edit overlays + coordinate triad, multi-point amber-gold elevation strip, hierarchical Scene Outliner, Attribute Manager, and full bilingual Georgian (`ka`) / English (`en`) UI.
+4. **Real-Time AI Collaboration Pipeline (`mcp/`)**:
    - When an AI client invokes an MCP tool (such as `track_add_objects` or `track_screenshot`), `threadtrack_mcp.mjs` forwards the authenticated call to the running app over `127.0.0.1:37210`.
-   - ThreadCreator executes the operation live on the active document (pushing proper undo history), re-renders the WebGL2 scene, and returns structured JSON or a live viewport screenshot back to the agent.
+   - The bridge wakes the Rune event loop via `rune::Waker`, executes the operation live on `EditorState` (pushing undo history), re-renders the GPU scene, and returns structured JSON or a live GPU PNG screenshot back to the agent.
 
 ### Repository Structure
 
 ```text
-├── src/                # Rust backend (main, commands, mcp, storage, track)
-├── ui/                 # Zero-bundler ES module studio frontend (WebGL2, Canvas2D, CSS, i18n)
+├── src/                # Pure Rust application (Rune UI, WGSL 3D GPU compositor, geometry, MCP, storage)
+│   └── ui/             # Modular Rune UI (titlebar/menus, toolbar, viewport/strip, outliner/dock, modals)
+├── assets/             # Bundled Noto Sans & Noto Sans Georgian fonts, app logo & client SVGs
 ├── mcp/                # Zero-dependency stdio MCP server & embedded AI level-design skill
 ├── data/               # Embedded default starter track JSON
 ├── icons/              # Application icons & installer assets
 ├── docs/               # Animated demo GIF and preview screenshots
-├── Cargo.toml          # Rust crate manifest & Tauri v2 dependencies
-├── tauri.conf.json     # Tauri v2 desktop window & bundle configuration
+├── Cargo.toml          # Rust crate manifest (Rune + rune-gpu, zero WebView/Tauri)
 ├── CONTRIBUTING.md     # Contributor & development guide
 └── LICENSE             # MIT License
 ```
@@ -140,10 +143,7 @@ flowchart LR
 ### Prerequisites
 
 - **Rust (stable, edition 2024)** & **Cargo** — install via [rustup.rs](https://rustup.rs/)
-- **Tauri v2 Platform Dependencies**:
-  - **Windows**: Visual Studio C++ Build Tools (MSVC) + WebView2 (built into Windows 10/11)
-  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
-  - **Linux**: WebKitGTK 4.1 + GTK3 dev libraries (see [Tauri v2 Prerequisites](https://v2.tauri.app/start/prerequisites/))
+- **Native GPU Backend**: DirectX 12 (Windows), Metal (macOS), or Vulkan (Linux) — **no WebView2, Electron, or WebKitGTK runtime required**
 - **Node.js 18+** *(optional, required only for the live MCP server)*
 
 ### Build & Run from Source
@@ -284,4 +284,4 @@ Contributions, bug reports, and feature ideas are warmly welcomed! Please read [
 ## License & Third-Party Assets
 
 - **ThreadCreator** is open-source software licensed under the [MIT License](LICENSE).
-- Bundled UI fonts (**Noto Sans** and **Noto Sans Georgian** in `ui/fonts/`) are licensed under the [SIL Open Font License 1.1](ui/fonts/OFL.txt).
+- Bundled UI fonts (**Noto Sans** and **Noto Sans Georgian** in `assets/fonts/`) are licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).

@@ -1,34 +1,26 @@
+//! Native file I/O, storage helpers, and background OS file dialog helpers (pure Rust, no Tauri).
+
 use crate::mcp::{connect_client, McpBridge, McpStatePayload};
 use crate::storage::{atomic_write, AppPrefs, Storage};
 use crate::track::{validate_and_normalize, TrackSummary};
 use base64::Engine;
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tauri::State;
 
 pub const DEFAULT_TRACK_JSON: &str = include_str!("../data/default_track.json");
 
-pub struct AppState {
-    pub storage: Mutex<Storage>,
-    pub mcp: Arc<McpBridge>,
-}
-
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BootstrapPayload {
     pub prefs: AppPrefs,
     pub autosave: Option<String>,
-    /// True when the restored autosave is identical to the last opened file on disk.
     pub autosave_matches_file: bool,
     pub default_track: String,
-    /// The other open projects, as the editor wrote them.
     pub tabs: Option<String>,
     pub mcp: McpStatePayload,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct OpenedTrack {
     pub path: String,
     pub file_name: String,
@@ -37,18 +29,41 @@ pub struct OpenedTrack {
     pub recent_files: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SavedFile {
     pub path: String,
     pub file_name: String,
     pub recent_files: Vec<String>,
 }
 
-#[tauri::command]
-pub fn load_bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
-    // The page starts (again): it does not listen for MCP requests yet.
-    state.mcp.set_ui_ready(false);
+#[derive(Debug, Clone, Serialize)]
+pub struct KeyScript {
+    pub name: String,
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PickedImage {
+    pub path: String,
+    pub file_name: String,
+    pub data_url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PackImage {
+    pub name: String,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportedAiPack {
+    pub folder: String,
+    pub files: Vec<String>,
+}
+
+const KEY_SCRIPT_MAX: u64 = 256 * 1024;
+
+pub fn load_bootstrap(storage: &Storage, mcp: &McpBridge) -> BootstrapPayload {
     let prefs = storage.load_prefs();
     let autosave = storage.load_autosave().and_then(|raw| {
         validate_and_normalize(&raw)
@@ -62,124 +77,17 @@ pub fn load_bootstrap(state: State<'_, AppState>) -> Result<BootstrapPayload, St
             .is_some_and(|(on_disk, _)| on_disk == *current),
         _ => false,
     };
-    Ok(BootstrapPayload {
+    BootstrapPayload {
         prefs,
         autosave,
         autosave_matches_file,
         default_track: DEFAULT_TRACK_JSON.to_string(),
         tabs: storage.load_tabs(),
-        mcp: state.mcp.state_payload(),
-    })
+        mcp: mcp.state_payload(),
+    }
 }
 
-#[tauri::command]
-pub fn mcp_status(state: State<'_, AppState>) -> McpStatePayload {
-    state.mcp.state_payload()
-}
-
-#[tauri::command]
-pub async fn mcp_connect(
-    state: State<'_, AppState>,
-    key: String,
-    enable: bool,
-) -> Result<McpStatePayload, String> {
-    let bridge = Arc::clone(&state.mcp);
-    tauri::async_runtime::spawn_blocking(move || connect_client(&bridge, &key, enable))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// The editor listens for MCP requests from now on.
-#[tauri::command]
-pub fn mcp_ready(state: State<'_, AppState>) {
-    state.mcp.set_ui_ready(true);
-}
-
-#[tauri::command]
-pub fn mcp_reply(
-    state: State<'_, AppState>,
-    id: u64,
-    ok: bool,
-    result: Option<Value>,
-    error: Option<String>,
-) {
-    let outcome = if ok {
-        Ok(result.unwrap_or(Value::Null))
-    } else {
-        Err(error.unwrap_or_else(|| "MCP operation failed in UI".into()))
-    };
-    state.mcp.complete(id, outcome);
-}
-
-#[tauri::command]
-pub fn autosave_track(state: State<'_, AppState>, doc_json: String) -> Result<(), String> {
-    let (normalized, _) = validate_and_normalize(&doc_json)?;
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
-    storage.save_autosave(&normalized)
-}
-
-#[tauri::command]
-pub fn save_tabs(state: State<'_, AppState>, tabs_json: String) -> Result<(), String> {
-    serde_json::from_str::<serde_json::Value>(&tabs_json).map_err(|e| format!("Bad tabs: {e}"))?;
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
-    storage.save_tabs(&tabs_json)
-}
-
-#[tauri::command]
-pub fn save_prefs(state: State<'_, AppState>, prefs: AppPrefs) -> Result<(), String> {
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
-    storage.save_prefs(&prefs)
-}
-
-#[tauri::command]
-pub fn clear_recent_files(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
-    let prefs = storage.clear_recent()?;
-    Ok(prefs.recent_files)
-}
-
-#[tauri::command]
-pub async fn open_track_dialog(
-    state: State<'_, AppState>,
-    lang: String,
-) -> Result<Option<OpenedTrack>, String> {
-    let is_ka = lang == "ka";
-    let title = if is_ka {
-        "ტრასის გახსნა"
-    } else {
-        "Open Track"
-    };
-    let filter_name = if is_ka {
-        "ტრასის ფაილი (JSON)"
-    } else {
-        "Track File (JSON)"
-    };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_name, &["json"])
-            .pick_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let Some(path) = picked else {
-        return Ok(None);
-    };
-
-    open_track_from_path(&state, path).map(Some)
-}
-
-#[tauri::command]
-pub fn open_track_path(state: State<'_, AppState>, path: String) -> Result<OpenedTrack, String> {
-    open_track_from_path(&state, PathBuf::from(path))
-}
-
-fn open_track_from_path(
-    state: &State<'_, AppState>,
-    path: PathBuf,
-) -> Result<OpenedTrack, String> {
+pub fn open_track_from_path(storage: &Storage, path: PathBuf) -> Result<OpenedTrack, String> {
     let raw = fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {e}"))?;
     let (doc_json, summary) = validate_and_normalize(&raw)?;
     let path_str = path.to_string_lossy().to_string();
@@ -188,7 +96,6 @@ fn open_track_from_path(
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
 
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
     let prefs = storage.push_recent(&path_str)?;
     let _ = storage.save_autosave(&doc_json);
 
@@ -201,167 +108,86 @@ fn open_track_from_path(
     })
 }
 
-#[tauri::command]
-pub async fn save_track_dialog(
-    state: State<'_, AppState>,
-    doc_json: String,
-    suggested_name: String,
-    current_path: Option<String>,
-    save_as: bool,
-    lang: String,
-) -> Result<Option<SavedFile>, String> {
-    let (normalized, _) = validate_and_normalize(&doc_json)?;
+pub fn pick_open_track_dialog(lang: &str) -> Option<PathBuf> {
+    let is_ka = lang == "ka";
+    let title = if is_ka { "ტრასის გახსნა" } else { "Open Track" };
+    let filter_name = if is_ka { "ტრასის ფაილი (JSON)" } else { "Track File (JSON)" };
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter_name, &["json"])
+        .pick_file()
+}
 
-    let target_path = if !save_as {
-        current_path.map(PathBuf::from)
+pub fn pick_save_track_dialog(suggested_name: &str, lang: &str) -> Option<PathBuf> {
+    let is_ka = lang == "ka";
+    let title = if is_ka { "ტრასის შენახვა" } else { "Save Track" };
+    let filter_name = if is_ka { "ტრასის ფაილი (JSON)" } else { "Track File (JSON)" };
+    let file_name = if suggested_name.ends_with(".json") {
+        suggested_name.to_string()
     } else {
-        None
+        format!("{suggested_name}.json")
     };
+    rfd::FileDialog::new()
+        .set_title(title)
+        .set_file_name(&file_name)
+        .add_filter(filter_name, &["json"])
+        .save_file()
+}
 
-    let path = match target_path {
-        Some(p) => p,
-        None => {
-            let is_ka = lang == "ka";
-            let title = if is_ka {
-                "ტრასის შენახვა"
-            } else {
-                "Save Track"
-            };
-            let filter_name = if is_ka {
-                "ტრასის ფაილი (JSON)"
-            } else {
-                "Track File (JSON)"
-            };
-            let file_name = if suggested_name.ends_with(".json") {
-                suggested_name
-            } else {
-                format!("{suggested_name}.json")
-            };
-
-            let picked = tauri::async_runtime::spawn_blocking(move || {
-                rfd::FileDialog::new()
-                    .set_title(title)
-                    .set_file_name(&file_name)
-                    .add_filter(filter_name, &["json"])
-                    .save_file()
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-
-            let Some(p) = picked else {
-                return Ok(None);
-            };
-            p
-        }
-    };
-
+pub fn save_track_to_path(storage: &Storage, doc_json: &str, path: PathBuf) -> Result<SavedFile, String> {
+    let (normalized, _) = validate_and_normalize(doc_json)?;
     atomic_write(&path, normalized.as_bytes())?;
-
     let path_str = path.to_string_lossy().to_string();
     let file_name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
-
-    let storage = state.storage.lock().map_err(|_| "Storage lock poisoned")?;
     let prefs = storage.push_recent(&path_str)?;
     let _ = storage.save_autosave(&normalized);
-
-    Ok(Some(SavedFile {
+    Ok(SavedFile {
         path: path_str,
         file_name,
         recent_files: prefs.recent_files,
-    }))
+    })
 }
 
-#[tauri::command]
-pub async fn export_png_dialog(
-    png_base64: String,
-    suggested_name: String,
-    lang: String,
-) -> Result<Option<String>, String> {
-    let raw_b64 = png_base64
-        .strip_prefix("data:image/png;base64,")
-        .unwrap_or(&png_base64);
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(raw_b64)
-        .map_err(|e| format!("Invalid PNG payload: {e}"))?;
-
+pub fn export_png_dialog_sync(png_bytes: &[u8], suggested_name: &str, lang: &str) -> Result<Option<String>, String> {
     let is_ka = lang == "ka";
-    let title = if is_ka {
-        "სურათად შენახვა (PNG)"
-    } else {
-        "Export PNG Image"
-    };
-    let filter_name = if is_ka {
-        "PNG სურათი"
-    } else {
-        "PNG Image"
-    };
+    let title = if is_ka { "სურათად შენახვა (PNG)" } else { "Export PNG Image" };
+    let filter_name = if is_ka { "PNG სურათი" } else { "PNG Image" };
     let file_name = if suggested_name.ends_with(".png") {
-        suggested_name
+        suggested_name.to_string()
     } else {
         format!("{suggested_name}.png")
     };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .set_file_name(&file_name)
-            .add_filter(filter_name, &["png"])
-            .save_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let Some(path) = picked else {
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(title)
+        .set_file_name(&file_name)
+        .add_filter(filter_name, &["png"])
+        .save_file()
+    else {
         return Ok(None);
     };
-
-    atomic_write(&path, &bytes)?;
-    let file_name = path
+    atomic_write(&path, png_bytes)?;
+    let name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
-    Ok(Some(file_name))
+    Ok(Some(name))
 }
 
-#[derive(Debug, Serialize)]
-pub struct KeyScript {
-    pub name: String,
-    /// None when the file is too large to be a key script.
-    pub text: Option<String>,
-}
-
-const KEY_SCRIPT_MAX: u64 = 256 * 1024;
-
-#[tauri::command]
-pub async fn import_keys_dialog(lang: String) -> Result<Option<KeyScript>, String> {
+pub fn import_keys_dialog_sync(lang: &str) -> Result<Option<KeyScript>, String> {
     let is_ka = lang == "ka";
-    let title = if is_ka {
-        "კლავიშების სკრიპტის იმპორტი"
-    } else {
-        "Import Key Script"
-    };
-    let filter_name = if is_ka {
-        "კლავიშების სკრიპტი"
-    } else {
-        "Key Script"
-    };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_name, &["txt", "keys", "cfg", "ini", "json"])
-            .pick_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    picked.map(|path| read_key_script(&path)).transpose()
+    let title = if is_ka { "კლავიშების სკრიპტის იმპორტი" } else { "Import Key Script" };
+    let filter_name = if is_ka { "კლავიშების სკრიპტი" } else { "Key Script" };
+    let picked = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter_name, &["txt", "keys", "cfg", "ini", "json"])
+        .pick_file();
+    picked.map(|p| read_key_script(&p)).transpose()
 }
 
-fn read_key_script(path: &Path) -> Result<KeyScript, String> {
+pub fn read_key_script(path: &Path) -> Result<KeyScript, String> {
     let fail = |e: std::io::Error| format!("Failed to read file: {e}");
     let text = if fs::metadata(path).map_err(fail)?.len() > KEY_SCRIPT_MAX {
         None
@@ -377,76 +203,37 @@ fn read_key_script(path: &Path) -> Result<KeyScript, String> {
     })
 }
 
-#[tauri::command]
-pub async fn export_keys_dialog(text: String, lang: String) -> Result<Option<String>, String> {
+pub fn export_keys_dialog_sync(text: &str, lang: &str) -> Result<Option<String>, String> {
     let is_ka = lang == "ka";
-    let title = if is_ka {
-        "კლავიშების სკრიპტის შენახვა"
-    } else {
-        "Export Key Script"
-    };
-    let filter_name = if is_ka {
-        "კლავიშების სკრიპტი (TXT)"
-    } else {
-        "Key Script (TXT)"
-    };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .set_file_name("threadcreator-keys.txt")
-            .add_filter(filter_name, &["txt"])
-            .save_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let Some(path) = picked else {
+    let title = if is_ka { "კლავიშების სკრიპტის შენახვა" } else { "Export Key Script" };
+    let filter_name = if is_ka { "კლავიშების სკრიპტი (TXT)" } else { "Key Script (TXT)" };
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(title)
+        .set_file_name("threadcreator-keys.txt")
+        .add_filter(filter_name, &["txt"])
+        .save_file()
+    else {
         return Ok(None);
     };
-
     atomic_write(&path, text.as_bytes())?;
-    let file_name = path
+    let name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
-    Ok(Some(file_name))
+    Ok(Some(name))
 }
 
-#[derive(Debug, Serialize)]
-pub struct PickedImage {
-    pub path: String,
-    pub file_name: String,
-    pub data_url: String,
-}
-
-#[tauri::command]
-pub async fn pick_image_dialog(lang: String) -> Result<Option<PickedImage>, String> {
+pub fn pick_image_dialog_sync(lang: &str) -> Result<Option<PickedImage>, String> {
     let is_ka = lang == "ka";
-    let title = if is_ka {
-        "რეფერენს სურათის არჩევა"
-    } else {
-        "Select Reference Image"
-    };
-    let filter_name = if is_ka {
-        "სურათები (PNG, JPG, WebP)"
-    } else {
-        "Images (PNG, JPG, WebP)"
-    };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new()
-            .set_title(title)
-            .add_filter(filter_name, &["png", "jpg", "jpeg", "webp"])
-            .pick_file()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let Some(path) = picked else {
+    let title = if is_ka { "რეფერენს სურათის არჩევა" } else { "Select Reference Image" };
+    let filter_name = if is_ka { "სურათები (PNG, JPG, WebP)" } else { "Images (PNG, JPG, WebP)" };
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter(filter_name, &["png", "jpg", "jpeg", "webp"])
+        .pick_file()
+    else {
         return Ok(None);
     };
-
     let bytes = fs::read(&path).map_err(|e| format!("Failed to read image: {e}"))?;
     let ext = path
         .extension()
@@ -466,13 +253,11 @@ pub async fn pick_image_dialog(lang: String) -> Result<Option<PickedImage>, Stri
     } else {
         String::new()
     };
-
     let path_str = path.to_string_lossy().to_string();
     let file_name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path_str.clone());
-
     Ok(Some(PickedImage {
         path: path_str,
         file_name,
@@ -480,26 +265,13 @@ pub async fn pick_image_dialog(lang: String) -> Result<Option<PickedImage>, Stri
     }))
 }
 
-#[derive(Debug, serde::Deserialize)]
-pub struct PackImage {
-    pub name: String,
-    pub png_base64: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ExportedAiPack {
-    pub folder: String,
-    pub files: Vec<String>,
-}
-
-#[tauri::command]
-pub async fn export_ai_pack_dialog(
-    suggested_dir: String,
-    blueprint_md: String,
-    level_json: String,
-    greybox_obj: String,
+pub fn export_ai_pack_dialog_sync(
+    suggested_dir: &str,
+    blueprint_md: &str,
+    level_json: &str,
+    greybox_obj: &str,
     images: Vec<PackImage>,
-    lang: String,
+    lang: &str,
 ) -> Result<Option<ExportedAiPack>, String> {
     let is_ka = lang == "ka";
     let title = if is_ka {
@@ -507,14 +279,7 @@ pub async fn export_ai_pack_dialog(
     } else {
         "Choose Destination Folder for AI Reference Pack"
     };
-
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        rfd::FileDialog::new().set_title(title).pick_folder()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let Some(base_dir) = picked else {
+    let Some(base_dir) = rfd::FileDialog::new().set_title(title).pick_folder() else {
         return Ok(None);
     };
 
@@ -542,7 +307,7 @@ pub async fn export_ai_pack_dialog(
     atomic_write(&out_dir.join("BLUEPRINT.md"), blueprint_md.as_bytes())?;
     written.push("BLUEPRINT.md".to_string());
 
-    let (norm_json, _) = validate_and_normalize(&level_json)?;
+    let (norm_json, _) = validate_and_normalize(level_json)?;
     atomic_write(&out_dir.join("level_spec.json"), norm_json.as_bytes())?;
     written.push("level_spec.json".to_string());
 
@@ -552,32 +317,146 @@ pub async fn export_ai_pack_dialog(
     }
 
     for img in images {
-        let raw_b64 = img
-            .png_base64
-            .strip_prefix("data:image/png;base64,")
-            .unwrap_or(&img.png_base64);
-        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw_b64) {
-            let safe_img: String = img
-                .name
-                .chars()
-                .map(|c| {
-                    if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect();
-            if !safe_img.is_empty() {
-                atomic_write(&out_dir.join(&safe_img), &bytes)?;
-                written.push(safe_img);
-            }
+        let safe_img: String = img
+            .name
+            .chars()
+            .map(|c| {
+                if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        if !safe_img.is_empty() && !img.png_bytes.is_empty() {
+            atomic_write(&out_dir.join(&safe_img), &img.png_bytes)?;
+            written.push(safe_img);
         }
     }
 
     Ok(Some(ExportedAiPack {
         folder: out_dir.to_string_lossy().to_string(),
         files: written,
+    }))
+}
+
+pub fn mcp_connect_sync(bridge: &McpBridge, key: &str, enable: bool) -> Result<McpStatePayload, String> {
+    connect_client(bridge, key, enable)
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenedTrackData {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct KeyScriptData {
+    pub name: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RefImageData {
+    pub path: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiPackShot {
+    pub filename: String,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiPackResult {
+    pub dir: String,
+    pub files: Vec<String>,
+}
+
+pub fn open_track_dialog(lang: &str) -> Result<Option<OpenedTrackData>, String> {
+    let Some(path) = pick_open_track_dialog(lang) else {
+        return Ok(None);
+    };
+    let st = Storage::open()?;
+    let opened = open_track_from_path(&st, path)?;
+    Ok(Some(OpenedTrackData {
+        path: opened.path,
+        content: opened.doc_json,
+    }))
+}
+
+pub fn save_track_dialog(suggested_name: &str, content: &str, lang: &str) -> Result<Option<String>, String> {
+    let Some(path) = pick_save_track_dialog(suggested_name, lang) else {
+        return Ok(None);
+    };
+    let st = Storage::open()?;
+    let saved = save_track_to_path(&st, content, path)?;
+    Ok(Some(saved.path))
+}
+
+pub fn save_track_direct(path: &str, content: &str) -> Result<String, String> {
+    let st = Storage::open()?;
+    let saved = save_track_to_path(&st, content, PathBuf::from(path))?;
+    Ok(saved.path)
+}
+
+pub fn export_png_dialog(suggested_name: &str, png_bytes: &[u8], lang: &str) -> Result<Option<String>, String> {
+    export_png_dialog_sync(png_bytes, suggested_name, lang)
+}
+
+pub fn import_key_script_dialog(lang: &str) -> Result<Option<KeyScriptData>, String> {
+    let Some(ks) = import_keys_dialog_sync(lang)? else {
+        return Ok(None);
+    };
+    let Some(content) = ks.text else {
+        return Err("Key script file is too large (max 256 KB)".into());
+    };
+    Ok(Some(KeyScriptData {
+        name: ks.name,
+        content,
+    }))
+}
+
+pub fn save_key_script_dialog(content: &str, lang: &str) -> Result<Option<String>, String> {
+    export_keys_dialog_sync(content, lang)
+}
+
+pub fn pick_ref_image_dialog(lang: &str) -> Result<Option<RefImageData>, String> {
+    let Some(img) = pick_image_dialog_sync(lang)? else {
+        return Ok(None);
+    };
+    Ok(Some(RefImageData { path: img.path }))
+}
+
+pub fn export_ai_pack(
+    folder_name: &str,
+    blueprint_md: &str,
+    level_json: &str,
+    greybox_obj: &str,
+    shots: Vec<AiPackShot>,
+    lang: &str,
+) -> Result<Option<AiPackResult>, String> {
+    let images: Vec<PackImage> = shots
+        .into_iter()
+        .map(|s| PackImage {
+            name: s.filename,
+            png_bytes: s.png_bytes,
+        })
+        .collect();
+    let Some(res) = export_ai_pack_dialog_sync(
+        folder_name,
+        blueprint_md,
+        level_json,
+        greybox_obj,
+        images,
+        lang,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(AiPackResult {
+        dir: res.folder,
+        files: res.files,
     }))
 }
 

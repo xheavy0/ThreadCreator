@@ -1,12 +1,12 @@
 # Contributing to ThreadCreator
 
-Thank you for your interest in contributing to **ThreadCreator**! Whether you are fixing a bug, adding a new level-design tool, improving WebGL2 rendering, extending the MCP bridge, or polishing documentation, your contributions are welcome.
+Thank you for your interest in contributing to **ThreadCreator**! Whether you are fixing a bug, adding a new level-design tool, improving GPU 3D rendering, extending the MCP bridge, or polishing documentation, your contributions are welcome.
 
 ---
 
 ## Development Environment Setup
 
-ThreadCreator is a **Rust + Tauri v2** desktop application with a **zero-bundler ES module** frontend (`ui/`), so there is no webpack/Vite build step or heavy `node_modules` tree required to run the app.
+ThreadCreator is a **pure Rust** desktop application powered by **[Rune](https://github.com/anomalyco/rune)** and hardware-accelerated **`rune-gpu`** (DX12 / Metal / Vulkan) with zero WebView, Electron, or frontend bundler dependencies.
 
 ### Prerequisites
 
@@ -15,13 +15,12 @@ ThreadCreator is a **Rust + Tauri v2** desktop application with a **zero-bundler
    ```bash
    rustup update stable
    ```
-2. **Tauri v2 System Dependencies**
-   - **Windows**: Visual Studio C++ Build Tools (MSVC) and Microsoft Edge WebView2 (pre-installed on Windows 10/11).
-   - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
-   - **Linux**: `libwebkit2gtk-4.1-dev`, `build-essential`, `curl`, `wget`, `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`.
-   See the official [Tauri v2 Prerequisites Guide](https://v2.tauri.app/start/prerequisites/) for distribution-specific package names.
-3. **Node.js 18+ (Recommended)**
-   Used for fast JavaScript syntax checks (`node --check`) and running the zero-dependency stdio MCP server (`mcp/threadtrack_mcp.mjs`).
+2. **Platform Build Tools**
+   - **Windows**: Visual Studio C++ Build Tools (MSVC) + DirectX 12 GPU.
+   - **macOS**: Xcode Command Line Tools (`xcode-select --install`) + Metal GPU.
+   - **Linux**: Vulkan driver + standard C/C++ build tools.
+3. **Node.js 18+ (Optional)**
+   Used only for the zero-dependency stdio MCP server (`mcp/threadtrack_mcp.mjs`).
 
 ### Building & Running Locally
 
@@ -42,36 +41,31 @@ cargo test
 
 ```text
 ThreadCreator/
-├── Cargo.toml                 # Rust package & Tauri v2 dependencies
-├── build.rs                   # Tauri build script (generates schemas/resources)
-├── tauri.conf.json            # Tauri v2 window, bundle, and capability config
+├── Cargo.toml                 # Rust package & Rune GPU dependencies
 ├── src/
-│   ├── main.rs                # App entry point, Tauri command registration, CLI flags
-│   ├── commands.rs            # File dialogs, autosave, PNG & AI Blueprint Pack export
-│   ├── mcp.rs                 # Local TCP MCP bridge (127.0.0.1:37210) & client connectors
+│   ├── main.rs                # App entry point, Rune AppSpec, fonts, headless scenes, CLI flags
+│   ├── editor.rs              # EditorState, camera/pointer/key handlers, Render3DState, background tasks
+│   ├── gpu_renderer.rs        # Custom Rune Compositor & WGSL 3D shaders (terrain, lines, multi-slot blit, readback)
+│   ├── mesh3d.rs              # 3D terrain heightfield, road/arena/object mesh builder, camera math & picking
+│   ├── viewport2d.rs          # 2D top-down vector renderer, 3D/2D gizmos, point handles, VFX, axes triad
+│   ├── strip.rs               # Elevation profile strip, multi-point amber selection & 2D arrows
+│   ├── road_geo.rs            # Road/river/rail spline geometry builders & plaza/arena polygons
+│   ├── road_ops.rs            # Spline deformation, warp, merge, cut, joints, liquids, rocks & parent-child mover
+│   ├── track.rs               # Track/level JSON schema validation, normalization & RaceEdit import
+│   ├── presets.rs             # Built-in arena & track preset generators + arena readiness analyzer
+│   ├── blueprint.rs           # BLUEPRINT.md & Wavefront .obj exporter
+│   ├── catalog.rs             # Tool slots, moods, biomes, materials, items & feature definitions
+│   ├── i18n.rs                # Full bilingual UI strings (Georgian `ka` & English `en`)
+│   ├── icons.rs               # Complete 24x24 duotone studio vector SVG icon catalog
+│   ├── theme.rs               # Matte Obsidian & Crisp White studio palette tokens (IEC sRGB->linear)
+│   ├── keys.rs                # Layout-independent physical-key shortcut registry & Key Script parser
+│   ├── tabs.rs                # Multi-document project tab manager with per-tab undo/redo
 │   ├── storage.rs             # Atomic file writes, prefs, tabs, and crash-safe autosave
-│   └── track.rs               # Track/level JSON schema validation & normalization
-├── ui/
-│   ├── index.html             # Studio workspace shell & modal markup
-│   ├── style.css              # Matte obsidian & crisp white studio design system
-│   ├── app.js                 # Core viewport (WebGL2 + Canvas2D), tools, Attribute Manager
-│   ├── strip.js               # Elevation profile strip, multi-point selection & 2D arrows
-│   ├── mover.js               # Parent-child transform solver & rigid/independent movement
-│   ├── roadgeo.js             # Road/river/rail spline geometry builders
-│   ├── roadops.js             # Spline deformation, warp, merge, and cut operations
-│   ├── roadtools.js           # Road & spline interactive tool helpers
-│   ├── joints.js              # Road intersection & junction solver
-│   ├── liquids.js             # River, pool, and waterfall rendering helpers
-│   ├── rocks.js               # Procedural terrain rock geometry
-│   ├── blueprint.js           # BLUEPRINT.md & Wavefront .obj exporter
-│   ├── presets.js             # Built-in arena & track preset generators
-│   ├── docguard.js            # Document integrity & validation guard
-│   ├── keys.js                # Layout-independent keyboard shortcut registry
-│   ├── settings.js            # Preferences, overlays, hotkeys, and MCP modal controller
-│   ├── tabs.js                # Multi-document project tab manager
-│   ├── tooltips.js            # Contextual tooltip overlay system
-│   ├── icons.js               # Procedural tool & viewport icon renderers
-│   └── i18n.js                # Full bilingual UI strings (Georgian `ka` & English `en`)
+│   ├── commands.rs            # Native OS file dialogs (rfd), PNG & AI Blueprint Pack export
+│   ├── mcp.rs                 # Local TCP MCP bridge (127.0.0.1:37210) & client connectors
+│   ├── mcp_ops.rs             # Live execution of all 15 MCP tools
+│   └── ui/                    # Rune studio UI (mod.rs, toolbar.rs, viewport.rs, dock.rs, modals.rs)
+├── assets/                    # Bundled Noto Sans / Noto Sans Georgian fonts, logo & SVG badges
 ├── mcp/
 │   ├── threadtrack_mcp.mjs    # Zero-dependency Node.js stdio MCP server
 │   └── SKILL.md               # Embedded AI agent level-design skill prompt
@@ -92,16 +86,17 @@ Before opening a pull request, please verify your changes with the following che
    cargo test
    cargo build --release
    ```
-2. **JavaScript syntax checks** (zero-bundler ESM files in `ui/` and `mcp/`):
+2. **Headless GPU visual snapshots** (built into Rune):
    ```bash
-   # POSIX / bash / zsh
-   for f in ui/*.js mcp/*.mjs; do node --check "$f"; done
-
-   # Windows PowerShell
-   Get-ChildItem ui\*.js, mcp\*.mjs | ForEach-Object { node --check $_.FullName }
+   cargo run -- --snap out.png --size 1480x920 --settle --scene coliseum
    ```
-3. **Bilingual `i18n.js` parity**:
-   ThreadCreator supports both **English (`en`)** and **Georgian (`ka`)** across the entire UI. If you add or rename a UI string key in `ui/i18n.js`, make sure both language tables include the key (with matching function signatures for interpolated labels).
+   Available scenes: `default`, `coliseum`, `2d`, `quad`, `ka`, `points`, `settings-mcp`, `presets`.
+3. **MCP server syntax check**:
+   ```bash
+   node --check mcp/threadtrack_mcp.mjs
+   ```
+4. **Bilingual `i18n.rs` parity**:
+   ThreadCreator supports both **English (`en`)** and **Georgian (`ka`)** across the entire UI. Keep both language strings in sync in `src/i18n.rs` and `pick(lang, ka, en)` calls.
 4. **UI theme & layout consistency**:
    Keep UI chrome aligned with the Matte Obsidian (`#0d0e10` / `#141619`) and Crisp White (`#f4f5f7`) studio palette, using semantic accent colors only where intentionally designated (such as XYZ gizmo axes and Amber-Gold selected road control points).
 5. **Backward compatibility**:

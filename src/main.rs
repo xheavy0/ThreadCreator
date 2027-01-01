@@ -1,15 +1,63 @@
+#![allow(dead_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod blueprint;
+mod catalog;
 mod commands;
+mod editor;
+mod gpu_renderer;
+mod i18n;
+mod icons;
+mod keys;
 mod mcp;
+mod mcp_ops;
+mod mesh3d;
+mod presets;
+mod road_geo;
+mod road_ops;
 mod storage;
+mod strip;
+mod tabs;
+mod theme;
 mod track;
+mod ui;
+mod viewport2d;
 
-use commands::AppState;
+use editor::{ActiveModal, DockTab, EditorState, SettingsTab};
+use gpu_renderer::SceneCompositor;
+use i18n::Lang;
 use mcp::McpBridge;
-use std::sync::Mutex;
-use storage::Storage;
-use tauri::Manager;
+use road_ops::{Place, PointSide};
+use rune::{App, AppSpec, Titlebar};
+use std::sync::Arc;
+
+const FONT_NOTO_SANS: &[u8] = include_bytes!("../assets/fonts/NotoSans.ttf");
+const FONT_NOTO_GEORGIAN: &[u8] = include_bytes!("../assets/fonts/NotoSansGeorgian.ttf");
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/logo.png");
+
+fn setup(st: &mut EditorState, waker: rune::Waker) {
+    st.mcp.attach_waker(waker.clone());
+    st.mcp.set_ui_ready(true);
+    st.waker = Some(waker);
+}
+
+fn poll(st: &mut EditorState, now_sec: f64, tx: &mut rune::Tx) -> bool {
+    st.poll(now_sec, tx)
+}
+
+fn on_key_down(st: &mut EditorState, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    st.on_key_down(ev, tx)
+}
+
+fn on_key_up(st: &mut EditorState, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    st.on_key_up(ev, tx)
+}
+
+fn on_focus(st: &mut EditorState, focused: bool, _tx: &mut rune::Tx) {
+    if !focused {
+        st.fly_keys.clear();
+    }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,41 +92,101 @@ fn main() {
         }
     }
 
-    let storage = Storage::open().expect("failed to initialize ThreadCreator storage");
-    let mcp = McpBridge::init();
+    if !rune::is_headless() {
+        let _ = rune::set_app_icon(APP_ICON_PNG);
+    }
 
-    let mcp_setup = mcp.clone();
-    tauri::Builder::default()
-        .manage(AppState {
-            storage: Mutex::new(storage),
-            mcp,
-        })
-        .setup(move |app| {
-            mcp_setup.start(app.handle().clone());
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            commands::load_bootstrap,
-            commands::mcp_status,
-            commands::mcp_connect,
-            commands::mcp_ready,
-            commands::mcp_reply,
-            commands::autosave_track,
-            commands::save_tabs,
-            commands::save_prefs,
-            commands::clear_recent_files,
-            commands::open_track_dialog,
-            commands::open_track_path,
-            commands::save_track_dialog,
-            commands::export_png_dialog,
-            commands::import_keys_dialog,
-            commands::export_keys_dialog,
-            commands::pick_image_dialog,
-            commands::export_ai_pack_dialog,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running ThreadCreator");
+    let bridge = McpBridge::init();
+    if !rune::is_headless() {
+        bridge.start();
+    }
+
+    let spec = AppSpec::<EditorState> {
+        min_size: Some((960.0, 600.0)),
+        fonts: &[FONT_NOTO_SANS, FONT_NOTO_GEORGIAN],
+        families: ("Noto Sans, Noto Sans Georgian", "ui-monospace"),
+        setup: Some(setup),
+        poll: Some(poll),
+        scenes: &[
+            ("default", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("cyberlands", "", None);
+                s.toasts.clear();
+            }),
+            ("coliseum", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("coliseum", "", None);
+                s.dock_tab = DockTab::Map;
+                s.toasts.clear();
+            }),
+            ("2d", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("coliseum", "", None);
+                s.is_3d = false;
+                s.fit_view();
+                s.toasts.clear();
+            }),
+            ("quad", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("coliseum", "", None);
+                s.is_3d = true;
+                s.quad_view = true;
+                s.toasts.clear();
+            }),
+            ("ka", |s: &mut EditorState| {
+                s.lang = Lang::Ka;
+                s.load_preset("coliseum", "", None);
+                s.toasts.clear();
+            }),
+            ("points", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("coliseum", "", None);
+                if let Some(rid) = s.doc().roads.first().map(|r| r.id) {
+                    let n = s.doc().roads[0].pts.len();
+                    s.point_edit_road = Some(rid);
+                    s.psel = (2..6.min(n))
+                        .map(|i| Place { r: rid, i, k: PointSide::Center })
+                        .collect();
+                }
+                s.toasts.clear();
+            }),
+            ("settings-general", |s: &mut EditorState| {
+                s.lang = Lang::Ka;
+                s.load_preset("coliseum", "", None);
+                s.refresh_mcp_state();
+                s.modal = ActiveModal::Settings(SettingsTab::General);
+                s.toasts.clear();
+            }),
+            ("settings-keys", |s: &mut EditorState| {
+                s.lang = Lang::Ka;
+                s.load_preset("coliseum", "", None);
+                s.refresh_mcp_state();
+                s.modal = ActiveModal::Settings(SettingsTab::Keys);
+                s.toasts.clear();
+            }),
+            ("settings-mcp", |s: &mut EditorState| {
+                s.lang = Lang::Ka;
+                s.load_preset("coliseum", "", None);
+                s.refresh_mcp_state();
+                s.modal = ActiveModal::Settings(SettingsTab::Mcp);
+                s.toasts.clear();
+            }),
+            ("presets", |s: &mut EditorState| {
+                s.lang = Lang::En;
+                s.load_preset("coliseum", "", None);
+                s.modal = ActiveModal::Presets;
+                s.toasts.clear();
+            }),
+        ],
+        ..AppSpec::without_init("ThreadCreator", (1480.0, 920.0), ui::view)
+    };
+
+    let init_bridge = Arc::clone(&bridge);
+    App::new_with(spec, move || EditorState::new(init_bridge))
+        .titlebar(Titlebar::new(36.0))
+        .compositor(SceneCompositor::new())
+        .on_key_capture(on_key_down)
+        .on_key_up_capture(on_key_up)
+        .on_focus(on_focus)
+        .run();
 }

@@ -9,14 +9,14 @@
 use crate::storage::atomic_write;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use rune::Waker;
 
 pub const PORT: u16 = 37210;
 pub const SERVER_NAME: &str = "threadtrack";
@@ -58,6 +58,14 @@ pub struct McpStatePayload {
     pub sessions: Vec<McpSession>,
 }
 
+#[derive(Clone, Debug)]
+pub struct McpIncoming {
+    pub id: u64,
+    pub op: String,
+    pub args: Value,
+    pub client: String,
+}
+
 type PendingSlot = Arc<(Mutex<Option<Result<Value, String>>>, Condvar)>;
 
 /// Opens once the editor listens for `mcp:request`. The port is up earlier than the editor,
@@ -90,7 +98,10 @@ pub struct McpBridge {
     ui_ready: ReadyGate,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, PendingSlot>>,
+    inbox: Mutex<VecDeque<McpIncoming>>,
+    waker: Mutex<Option<Waker>>,
     sessions: Mutex<HashMap<String, McpSession>>,
+    sessions_dirty: Mutex<bool>,
 }
 
 fn now_ms() -> u64 {
@@ -216,26 +227,51 @@ impl McpBridge {
             ui_ready: ReadyGate::default(),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
+            inbox: Mutex::new(VecDeque::new()),
+            waker: Mutex::new(None),
             sessions: Mutex::new(HashMap::new()),
+            sessions_dirty: Mutex::new(false),
         })
     }
 
-    pub fn start(self: &Arc<Self>, app: AppHandle) {
+    pub fn attach_waker(&self, waker: Waker) {
+        *self.waker.lock().unwrap() = Some(waker);
+    }
+
+    fn wake_ui(&self) {
+        if let Some(w) = self.waker.lock().unwrap().as_ref() {
+            w();
+        }
+    }
+
+    pub fn drain_inbox(&self) -> Vec<McpIncoming> {
+        let mut q = self.inbox.lock().unwrap();
+        q.drain(..).collect()
+    }
+
+    pub fn take_sessions_dirty(&self) -> bool {
+        let mut d = self.sessions_dirty.lock().unwrap();
+        let was = *d;
+        *d = false;
+        was
+    }
+
+    pub fn start(self: &Arc<Self>) {
         let bridge = Arc::clone(self);
         std::thread::spawn(move || {
             let listener = loop {
                 match TcpListener::bind(("127.0.0.1", PORT)) {
                     Ok(l) => {
                         *bridge.running.lock().unwrap() = true;
+                        bridge.wake_ui();
                         break l;
                     }
                     Err(_) => std::thread::sleep(Duration::from_secs(3)),
                 }
             };
             for conn in listener.incoming().flatten() {
-                let app_c = app.clone();
                 let bridge_c = Arc::clone(&bridge);
-                std::thread::spawn(move || bridge_c.handle_connection(&app_c, conn));
+                std::thread::spawn(move || bridge_c.handle_connection(conn));
             }
         });
     }
@@ -278,7 +314,7 @@ impl McpBridge {
         }
     }
 
-    fn touch_session(&self, app: &AppHandle, id: &str, client: &str, cwd: &str, count_call: bool) {
+    fn touch_session(&self, id: &str, client: &str, cwd: &str, count_call: bool) {
         if id.is_empty() {
             return;
         }
@@ -302,12 +338,12 @@ impl McpBridge {
             entry.calls += 1;
         }
         drop(map);
-        let _ = app.emit("mcp:sessions", self.sessions_list());
+        *self.sessions_dirty.lock().unwrap() = true;
+        self.wake_ui();
     }
 
     fn dispatch_to_ui(
         &self,
-        app: &AppHandle,
         op: &str,
         args: Value,
         client: &str,
@@ -324,18 +360,13 @@ impl McpBridge {
             .unwrap()
             .insert(id, Arc::clone(&slot));
 
-        if let Err(e) = app.emit(
-            "mcp:request",
-            json!({
-                "id": id,
-                "op": op,
-                "args": args,
-                "client": client,
-            }),
-        ) {
-            self.pending.lock().unwrap().remove(&id);
-            return Err(format!("Failed to forward MCP request to UI: {e}"));
-        }
+        self.inbox.lock().unwrap().push_back(McpIncoming {
+            id,
+            op: op.to_string(),
+            args,
+            client: client.to_string(),
+        });
+        self.wake_ui();
 
         let (lock, cv) = &*slot;
         let mut guard = lock.lock().unwrap();
@@ -351,7 +382,7 @@ impl McpBridge {
         guard.take().unwrap()
     }
 
-    fn handle_connection(&self, app: &AppHandle, mut conn: TcpStream) {
+    fn handle_connection(&self, mut conn: TcpStream) {
         let _ = conn.set_read_timeout(Some(Duration::from_secs(15)));
         let _ = conn.set_write_timeout(Some(Duration::from_secs(15)));
         let Ok(cloned) = conn.try_clone() else { return };
@@ -373,7 +404,7 @@ impl McpBridge {
                     let op = req["op"].as_str().unwrap_or("");
                     let args = req.get("args").cloned().unwrap_or_else(|| json!({}));
 
-                    self.touch_session(app, session, client, cwd, op != "hello");
+                    self.touch_session(session, client, cwd, op != "hello");
 
                     if op == "hello" {
                         json!({
@@ -385,7 +416,7 @@ impl McpBridge {
                             }
                         })
                     } else {
-                        match self.dispatch_to_ui(app, op, args, client) {
+                        match self.dispatch_to_ui(op, args, client) {
                             Ok(val) => json!({ "ok": true, "result": val }),
                             Err(e) => json!({ "ok": false, "error": e }),
                         }
