@@ -10,6 +10,7 @@ use crate::road_geo::{
     ring_dist, sample_at, smooth_polyline, ss, surf_z, wrap_a, wrap_deg, RoadGeo, RoadSample, STEP,
     SUB, WATER_LOW,
 };
+use crate::road_draw::turn_items_round;
 use crate::track::{PlazaSpec, Road, RoadFeat, TrackDoc, TrackItem};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::f64::consts::{PI, TAU};
@@ -1898,23 +1899,28 @@ pub fn join_roads(doc: &mut TrackDoc, cache: &mut GeoCache, a_id: u64, a_end: us
     let ga0 = build_geo(&ra);
     if a_end == 0 {
         reverse_road_inner(&mut ra, &ga0);
+        turn_items_round(doc, a_id, ga0.len);
     }
     let gb0 = build_geo(&rb);
     if b_end == 1 {
         reverse_road_inner(&mut rb, &gb0);
+        turn_items_round(doc, b_id, gb0.len);
     }
-    let ga = build_geo(&ra);
-    let offset = ga.len;
     let skip_first = ra
         .pts
         .last()
         .zip(rb.pts.first())
         .is_some_and(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]) < 2.0);
+    let seam = if skip_first { ra.pts.len() - 1 } else { ra.pts.len() };
     if skip_first {
         ra.pts.extend(rb.pts.into_iter().skip(1));
     } else {
         ra.pts.extend(rb.pts);
     }
+    ra.e1 = rb.e1;
+    // Where the second road begins now: a gap between both counts too.
+    let joined = build_geo(&ra);
+    let offset = joined.s[(seam * SUB).min(joined.n - 1)];
     for mut f in rb.feats {
         f.a += offset;
         f.b += offset;
@@ -1937,6 +1943,23 @@ pub fn join_roads(doc: &mut TrackDoc, cache: &mut GeoCache, a_id: u64, a_end: us
     cache.invalidate(a_id);
     cache.invalidate(b_id);
     Some(a_id)
+}
+
+/// The race goes the other way round on this road; what stands on it stays where it is.
+pub fn reverse_road(doc: &mut TrackDoc, cache: &mut GeoCache, road_id: u64) -> bool {
+    let Some(r) = doc.road_mut(road_id).filter(|r| !r.is_wet()) else {
+        return false;
+    };
+    let g = build_geo(r);
+    reverse_road_inner(r, &g);
+    if r.closed {
+        // The first point stays the first one, so that metres only change their direction.
+        r.pts.rotate_right(1);
+    }
+    turn_items_round(doc, road_id, g.len);
+    crate::road_hold::flip_signs(doc, road_id);
+    cache.invalidate(road_id);
+    true
 }
 
 fn reverse_road_inner(r: &mut Road, g: &RoadGeo) {

@@ -5,6 +5,7 @@ mod blueprint;
 mod catalog;
 mod commands;
 mod editor;
+mod editor_tools;
 mod gpu_renderer;
 mod i18n;
 mod icons;
@@ -13,7 +14,9 @@ mod mcp;
 mod mcp_ops;
 mod mesh3d;
 mod presets;
+mod road_draw;
 mod road_geo;
+mod road_hold;
 mod road_ops;
 mod storage;
 mod strip;
@@ -153,6 +156,10 @@ fn main() {
                         .collect();
                 }
                 s.toasts.clear();
+            }),
+            ("tools", |s: &mut EditorState| {
+                s.lang = Lang::Ka;
+                editor_tools::show_tools(s);
             }),
             ("settings-general", |s: &mut EditorState| {
                 s.lang = Lang::Ka;

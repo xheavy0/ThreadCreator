@@ -1273,6 +1273,10 @@ fn build_help_modal(s: &EditorState) -> El {
         ("Numpad 7 / 1 / 3 / 5", pick(lang, "ზედა / წინა / მარჯვენა / ორთო", "Top / Front / Right / Ortho")),
         ("Ctrl+Z / Ctrl+Y", pick(lang, "უკან / წინ", "Undo / Redo")),
         ("Ctrl+C / Ctrl+V / Ctrl+D", pick(lang, "კოპირება / ჩასმა / დუბლირება", "Copy / Paste / Duplicate")),
+        ("Ctrl+Alt+LMB", pick(lang, "ასლის გაწევა (გზებისაც)", "Drag a Copy (Roads Too)")),
+        ("←↑→↓", pick(lang, "მონიშნულის გადაწევა 1 მ (Shift: 5 მ)", "Move Selection by 1 m (Shift: 5 m)")),
+        ("Shift+Point", pick(lang, "გზის გასწორება ორ წერტილს შორის", "Straighten Road Between Two Points")),
+        ("Enter / Esc", pick(lang, "კუთხიანი გზის დასრულება / გაუქმება", "Finish / Cancel Angled Road")),
         ("F", pick(lang, "რუკის ცენტრირება", "Fit Map to Viewport")),
     ];
     let mut body = col().w_full().padding(18.0).gap(6.0);

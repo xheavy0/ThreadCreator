@@ -97,6 +97,7 @@ const ITEM_FIELDS = {
   h: { type: 'number', description: 'Height in meters (mountains, buildings, walls, jump pads, hazards).' },
   zOff: { type: 'number', description: 'Optional vertical elevation offset in meters above ground/arena surface (e.g. for floating/elevated landmarks).' },
   rot: { type: 'number', description: 'Rotation in degrees.' },
+  free: { type: 'boolean', description: 'Traps and prizes only. Left out or false: the object is attached to the road it stands on and never leaves it. true: it is not attached, goes anywhere and keeps its height.' },
   destructible: { type: 'boolean', description: 'Whether a building/bunker/wall can be destroyed in combat.' },
   shape: { type: 'string', enum: ['oct', 'circle', 'rect', 'box', 'cyl', 'ramp', 'cone', 'dome', 'cap'], description: 'arena: oct/circle/rect. zone: circle/rect. blockout: box/cyl/ramp/cone/dome/cap (cap: cylinder with a dome on top).' },
   form: { type: 'string', enum: ['boulder', 'slab', 'spire', 'pile', 'pillars', 'arch', 'pebbles'], description: 'rock: its form.' },
@@ -241,7 +242,7 @@ const TOOLS = [
   {
     name: 'track_update_objects',
     description:
-      'Edit existing objects in place by ID: move them (x, y), resize, rotate, retitle, or change any other field that track_add_objects accepts. Fields you leave out keep their value. Read IDs with track_get_doc.',
+      'Edit existing objects in place by ID: move them (x, y), resize, rotate, retitle, or change any other field that track_add_objects accepts. Fields you leave out keep their value. An object that stands on a road stays on it: traps and prizes always, unless free is true; others come loose more than 6 m past its edge. Read IDs with track_get_doc.',
     inputSchema: {
       type: 'object',
       properties: {

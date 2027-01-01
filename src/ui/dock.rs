@@ -782,12 +782,10 @@ fn xyz_badge_box(
                 .w_full()
                 .gap(5.0)
                 .child(cell("xyz-x", "X", rgb(0xff5566), x, |st, id, d| {
-                    if let Some(i) = st.doc_mut().item_mut(id) { i.x = r2(i.x + d); }
-                    st.commit();
+                    st.nudge_item(id, d, 0.0);
                 }))
                 .child(cell("xyz-y", "Y", TEXT, y, |st, id, d| {
-                    if let Some(i) = st.doc_mut().item_mut(id) { i.y = r2(i.y + d); }
-                    st.commit();
+                    st.nudge_item(id, 0.0, d);
                 }))
                 .child(cell(
                     "xyz-z",
@@ -1013,6 +1011,13 @@ fn build_props_tab(s: &EditorState) -> El {
                     }));
                 }
                 style_col = style_col.child(lq_row);
+            } else {
+                style_col = style_col.child(studio_btn(
+                    "pr-reverse",
+                    pick(lang, "მიმართულების შებრუნება", "Reverse direction"),
+                    false,
+                    move |st| st.reverse_road(rid),
+                ));
             }
 
             col()
@@ -1031,10 +1036,12 @@ fn build_props_tab(s: &EditorState) -> El {
             let type_pill = it.t.to_uppercase();
             let z_val = if it.t == "arena" { it.h.unwrap_or(0.0) } else { it.z_off.unwrap_or(0.0) };
 
+            let (px, py) = s.item_place(&it);
+
             let mut xform_col = col()
                 .w_full()
                 .gap(6.0)
-                .child(xyz_badge_box(iid, it.x, it.y, z_val, it.t == "arena"))
+                .child(xyz_badge_box(iid, px, py, z_val, it.t == "arena"))
                 .child(num_stepper("it-rot", pick(lang, "მობრუნება (°)", "Rotation (°)"), it.rot, 15.0, "°", move |st, d| {
                     if let Some(i) = st.doc_mut().item_mut(iid) {
                         i.rot = r2((i.rot + d).rem_euclid(360.0));
@@ -1089,6 +1096,14 @@ fn build_props_tab(s: &EditorState) -> El {
             }
 
             let mut style_col = col().w_full().gap(6.0);
+            if crate::road_hold::has_tie(&it.t) {
+                style_col = style_col.child(studio_btn(
+                    "it-tie",
+                    pick(lang, "ტრასაზე მიმაგრება", "Attached to road"),
+                    s.item_tied(&it),
+                    move |st| st.toggle_item_tie(iid),
+                ));
+            }
             match it.t.as_str() {
                 "arena" => {
                     let mut r1 = row().w_full().gap(3.0);
